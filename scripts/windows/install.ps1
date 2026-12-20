@@ -9,8 +9,8 @@
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
     .\scripts\windows\install.ps1
 
-  PostgreSQL's installer opens its own window so you can choose the superuser
-  password. Write it down: setup-db.ps1 asks for it once.
+  The script asks you to choose the PostgreSQL superuser password before it
+  installs PostgreSQL. Write it down: setup-db.ps1 asks for it once.
 
 .PARAMETER SkipSeparation
   Skip PyTorch and the stem separation models (large download, about 2-3 GB).
@@ -52,8 +52,7 @@ function Add-UserPath($Dir) {
 function Install-WingetPackage {
     param(
         [Parameter(Mandatory)] [string]$Id,
-        [Parameter(Mandatory)] [string]$Command,
-        [switch]$Interactive
+        [Parameter(Mandatory)] [string]$Command
     )
     if (Get-Command $Command -ErrorAction SilentlyContinue) {
         Write-Ok "$Command already installed"
@@ -61,7 +60,7 @@ function Install-WingetPackage {
     }
     Write-Note "installing $Id"
     $wingetArgs = @('install', '--id', $Id, '-e', '--accept-package-agreements', '--accept-source-agreements')
-    if (-not $Interactive) { $wingetArgs += '--silent' }
+    $wingetArgs += '--silent'
     & winget @wingetArgs
     if ($LASTEXITCODE -ne 0) { throw "winget could not install $Id (exit $LASTEXITCODE)" }
     Update-SessionPath
@@ -83,9 +82,23 @@ Write-Step 'PostgreSQL 17 (local database)'
 $pgBin = 'C:\Program Files\PostgreSQL\17\bin'
 if (Test-Path (Join-Path $pgBin 'psql.exe')) {
     Write-Ok 'PostgreSQL 17 already installed'
+    Write-Note 'if you never set a superuser password, run scripts\windows\reset-pg-password.ps1 as administrator'
 } else {
-    Write-Note 'the PostgreSQL installer will open: keep port 5432, set and remember the superuser password'
-    Install-WingetPackage -Id 'PostgreSQL.PostgreSQL.17' -Command 'psql' -Interactive
+    # winget runs this installer unattended, so it never shows a password screen.
+    # Pass the password explicitly instead.
+    Write-Note 'choose a password for the PostgreSQL superuser "postgres" (setup-db.ps1 asks for it once)'
+    $s1 = Read-Host -AsSecureString 'PostgreSQL superuser password'
+    $s2 = Read-Host -AsSecureString 'Type it again'
+    $p1 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s1))
+    $p2 = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s2))
+    if (-not $p1) { throw 'Password cannot be empty.' }
+    if ($p1 -ne $p2) { throw 'The two passwords do not match.' }
+    if ($p1 -match '[\s"]') { throw 'Use a password without spaces or double quotes.' }
+    $override = "--mode unattended --unattendedmodeui minimal --superpassword `"$p1`" --serverport 5432"
+    & winget install --id PostgreSQL.PostgreSQL.17 -e --accept-package-agreements --accept-source-agreements --override $override
+    if ($LASTEXITCODE -ne 0) { throw "winget could not install PostgreSQL 17 (exit $LASTEXITCODE)" }
+    $p1 = $null; $p2 = $null
+    Update-SessionPath
 }
 Add-UserPath $pgBin
 $svc = Get-Service -Name 'postgresql*' -ErrorAction SilentlyContinue | Select-Object -First 1

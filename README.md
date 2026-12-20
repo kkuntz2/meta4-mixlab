@@ -42,8 +42,10 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 Notes:
 
-- The PostgreSQL installer opens its own window. Keep port 5432 and **remember the
-  superuser password**; `setup-db.ps1` asks for it once.
+- `install.ps1` asks you to choose the PostgreSQL superuser password before installing
+  PostgreSQL. **Remember it**: `setup-db.ps1` asks for it once.
+- Don't know the superuser password (for example, PostgreSQL was installed without one)?
+  Open PowerShell **as administrator** and run `.\scripts\windows\reset-pg-password.ps1`.
 - The first install downloads PyTorch and the separation packages (a few GB). Add
   `-SkipSeparation` to skip them for now, or `-WithEmbeddings` to add loop similarity
   search.

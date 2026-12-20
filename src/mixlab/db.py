@@ -75,7 +75,15 @@ def init(host: str = "localhost", port: int = 5432, superuser: str = "postgres")
         return
     su_password = getpass.getpass(f"Password for PostgreSQL superuser '{superuser}': ")
     app_password = secrets.token_urlsafe(24)
-    url = create_role_and_db(host, port, superuser, su_password, app_password)
+    try:
+        url = create_role_and_db(host, port, superuser, su_password, app_password)
+    except psycopg.OperationalError as exc:
+        if "password authentication failed" in str(exc):
+            raise SystemExit(
+                f"Wrong password for '{superuser}'. If you never set one, open PowerShell as "
+                "administrator and run scripts\\windows\\reset-pg-password.ps1, then try again."
+            ) from exc
+        raise
     version = apply_schema(url, settings.schema_path)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     write_env(env_path, {"DATABASE_URL": url, "MIXLAB_DATA_DIR": str(settings.data_dir)})
