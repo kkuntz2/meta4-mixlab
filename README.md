@@ -1,0 +1,80 @@
+# meta4-mixlab
+
+An agentic DJ mashup system. Point it at two or more songs, add a short prompt and a
+style skill, and it builds a fully arranged mashup from the real source audio. A
+Detonator-style viewer then shows how the mix is built.
+
+Status: **foundation.** This repo currently holds the project context, the Windows
+setup scripts, the library database schema and an environment check. The ingest,
+stems, analysis, arranger and viewer come next. See [docs/context.md](docs/context.md)
+for goals and decisions.
+
+## What runs where
+
+Everything runs on your Windows PC. No Docker, no GPU and no extra AI subscription are
+needed.
+
+| Piece | Runs on | Notes |
+|---|---|---|
+| Stem separation (Demucs, RoFormer) | CPU | Each song is separated once and cached |
+| Beats, key, sections, lyrics, loops | CPU | |
+| Library database | Local PostgreSQL 17 | Tracks, stems, loops, runs, ratings, golden mixes |
+| Arranger agent | Claude Code on your Claude plan | Runs headless with `claude -p` |
+| Rendering | CPU | pedalboard for stretch, pitch, effects |
+
+## Setup on Windows 10 or 11
+
+Open **Windows PowerShell** in the repo folder, then:
+
+```powershell
+# 1. Allow the setup scripts to run in this window only
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+# 2. Install tools: Git, uv, FFmpeg, Node.js, PostgreSQL 17, Claude Code, Python 3.12 and packages
+.\scripts\windows\install.ps1
+
+# 3. Create the local database and write .env
+.\scripts\windows\setup-db.ps1
+
+# 4. Check everything
+.\scripts\windows\doctor.ps1
+```
+
+Notes:
+
+- The PostgreSQL installer opens its own window. Keep port 5432 and **remember the
+  superuser password**; `setup-db.ps1` asks for it once.
+- The first install downloads PyTorch and the separation packages (a few GB). Add
+  `-SkipSeparation` to skip them for now, or `-WithEmbeddings` to add loop similarity
+  search.
+- After installing Claude Code, open a new terminal, run `claude` once and sign in with
+  your Claude account.
+- If a command is "not recognized" after installing, open a new PowerShell window so
+  the updated PATH loads.
+- Audio, stems and renders live in `MIXLAB_DATA_DIR` (default `%USERPROFILE%\mixlab-data`),
+  never in git. Plan on about 200 MB per song.
+
+## Everyday commands
+
+```powershell
+uv run mixlab doctor        # environment check
+uv run mixlab db migrate    # apply schema changes after pulling
+uv run pytest -q            # tests (schema tests need TEST_DATABASE_URL)
+```
+
+## Repo layout
+
+```
+db/schema.sql               library schema (idempotent)
+docs/context.md             goals, decisions, hardware, licences
+scripts/windows/            install, database setup, doctor
+skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
+src/mixlab/                 Python package (CLI: `mixlab`)
+tests/
+```
+
+## Licences and source audio
+
+All tools used are free. Some are GPL or AGPL and some model weights are non-commercial,
+which is fine for personal use. Source songs are copyrighted: keep the library private
+and don't publish mashups without clearance.

@@ -1,0 +1,32 @@
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node
+node_modules/
+dist/
+
+# Audio and data never go in git
+data/
+*.wav
+*.flac
+*.aiff
+*.aif
+*.mp3
+*.m4a
+*.ogg
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

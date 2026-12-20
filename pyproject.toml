@@ -1,0 +1,58 @@
+[project]
+name = "meta4-mixlab"
+version = "0.1.0"
+description = "Agentic DJ mashup system: track library, stems, loops, style skills"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0",
+    "pyyaml>=6.0",
+    "numpy>=1.26,<2.3",
+    "soundfile>=0.12",
+]
+
+[project.optional-dependencies]
+# Stem separation. On Windows the PyPI torch wheels are CPU builds, which is what
+# a Radeon RX 580 machine needs (no CUDA).
+separation = [
+    "torch>=2.4",
+    "torchaudio>=2.4",
+    "audio-separator[cpu]>=0.30",
+    "demucs>=4.0.1",
+]
+# Beats, key, features, lyrics. essentia is left out: no Windows wheels.
+analysis = [
+    "librosa>=0.10.2",
+    "scipy>=1.13",
+    "faster-whisper>=1.0",
+    "beat-this>=1.1",
+]
+# Warp, effects, loudness. pedalboard bundles Rubber Band for time-stretch.
+render = [
+    "pedalboard>=0.9.8",
+    "pyloudnorm>=0.1.1",
+]
+embeddings = [
+    "laion-clap>=1.1.6",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+mixlab = "mixlab.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mixlab"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
