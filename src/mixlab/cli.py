@@ -250,7 +250,7 @@ def cmd_bench(args: argparse.Namespace, settings: Settings) -> int:
         excerpt = Path(tmp) / "excerpt.flac"
         subprocess.run(
             [
-                "ffmpeg",
+                audio.tool("ffmpeg"),
                 "-v",
                 "error",
                 "-y",
@@ -349,7 +349,11 @@ def main(argv: list[str] | None = None) -> int:
         "bench": cmd_bench,
     }
     if args.cmd in handlers:
-        return handlers[args.cmd](args, settings)
+        try:
+            return handlers[args.cmd](args, settings)
+        except audio.ToolMissing as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            return 2
     if args.cmd == "doctor":
         return doctor.run()
     if args.cmd == "db" and args.db_cmd == "init":

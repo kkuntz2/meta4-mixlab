@@ -80,7 +80,7 @@ def _total_ram_gb() -> float | None:
 def _tool_version(exe: str) -> str:
     try:
         out = subprocess.run(
-            [exe, "--version" if exe not in ("ffmpeg", "ffprobe") else "-version"],
+            [exe, "-version" if Path(exe).stem in ("ffmpeg", "ffprobe") else "--version"],
             capture_output=True,
             text=True,
             timeout=20,
@@ -109,7 +109,18 @@ def check_system() -> list[Check]:
 
 def check_tools() -> list[Check]:
     checks = []
+    from .pipeline.audio import ToolMissing, tool
+
     for exe, hint in REQUIRED_TOOLS.items():
+        if exe in ("ffmpeg", "ffprobe"):
+            try:
+                path = tool(exe)
+            except ToolMissing:
+                checks.append(Check(FAIL, exe, f"missing: {hint}, then open a new terminal"))
+                continue
+            note = "" if shutil.which(exe) else f" ({path}, not on this terminal's PATH)"
+            checks.append(Check(OK, exe, _tool_version(path) + note))
+            continue
         path = shutil.which(exe)
         checks.append(
             Check(OK, exe, _tool_version(exe)) if path else Check(FAIL, exe, f"missing: {hint}")

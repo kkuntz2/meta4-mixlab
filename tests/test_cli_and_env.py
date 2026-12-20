@@ -42,3 +42,31 @@ def test_root_setting_and_override(monkeypatch, tmp_path: Path) -> None:
     assert s.tracks_dir == tmp_path / "lib" / "tracks"
     monkeypatch.delenv("MIXLAB_ROOT")
     assert load_settings(tmp_path / "missing.env").root != tmp_path / "old"
+
+
+def test_missing_ffprobe_gives_clear_error(monkeypatch, tmp_path: Path, capsys) -> None:
+    import shutil
+
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"x")
+    monkeypatch.setattr("mixlab.config.REPO_ROOT", tmp_path)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("MIXLAB_FFMPEG_DIR", raising=False)
+    assert cli.main(["bench", str(song)]) == 2
+    err = capsys.readouterr().err
+    assert "ffprobe was not found" in err and "winget install Gyan.FFmpeg" in err
+
+
+def test_ffmpeg_found_in_winget_links(monkeypatch, tmp_path: Path) -> None:
+    import shutil
+
+    from mixlab.pipeline import audio
+
+    links = tmp_path / "Microsoft" / "WinGet" / "Links"
+    links.mkdir(parents=True)
+    (links / "ffprobe.exe").write_bytes(b"")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("MIXLAB_FFMPEG_DIR", raising=False)
+    assert audio.tool("ffprobe") == str(links / "ffprobe.exe")

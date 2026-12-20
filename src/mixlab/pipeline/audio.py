@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -20,6 +21,44 @@ import soundfile as sf
 
 SR = 44100
 AUDIO_EXTS = {".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aif", ".aiff", ".wma"}
+
+
+class ToolMissing(RuntimeError):
+    """ffmpeg or ffprobe could not be found."""
+
+
+def _winget_candidates(name: str) -> list[Path]:
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return []
+    base = Path(local) / "Microsoft" / "WinGet"
+    found = [base / "Links" / f"{name}.exe"]
+    found += sorted((base / "Packages").glob(f"Gyan.FFmpeg*/*/bin/{name}.exe"), reverse=True)
+    return found
+
+
+def tool(name: str) -> str:
+    """Locate ffmpeg or ffprobe: MIXLAB_FFMPEG_DIR, then PATH, then winget's install folders.
+
+    A terminal opened before ``winget install Gyan.FFmpeg`` has a stale PATH, so the winget
+    folders are checked too.
+    """
+    custom = os.environ.get("MIXLAB_FFMPEG_DIR")
+    if custom:
+        for cand in (Path(custom) / f"{name}.exe", Path(custom) / name):
+            if cand.is_file():
+                return str(cand)
+    exe = shutil.which(name)
+    if exe:
+        return exe
+    for cand in _winget_candidates(name):
+        if cand.is_file():
+            return str(cand)
+    raise ToolMissing(
+        f"{name} was not found. Install FFmpeg with `winget install Gyan.FFmpeg`, then open a "
+        f"new PowerShell window (or set MIXLAB_FFMPEG_DIR in .env to the folder holding "
+        f"{name}.exe) and run `uv run mixlab doctor`."
+    )
 
 
 @dataclass(frozen=True)
@@ -52,7 +91,7 @@ def absolute(data_dir: Path, stored: str) -> Path:
 def probe(path: Path) -> Probe:
     out = subprocess.run(
         [
-            "ffprobe",
+            tool("ffprobe"),
             "-v",
             "error",
             "-print_format",
@@ -93,7 +132,7 @@ def decode_to_work(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
-            "ffmpeg",
+            tool("ffmpeg"),
             "-v",
             "error",
             "-y",
