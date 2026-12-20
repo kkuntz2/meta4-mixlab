@@ -3,6 +3,9 @@
 Setup:    mixlab doctor | mixlab db init | mixlab db migrate
 Library:  mixlab add FILES... | mixlab process [IDS...] | mixlab tracks | mixlab show ID
 Timing:   mixlab bench FILE
+
+Processed tracks live under the processing root (MIXLAB_ROOT, default C:\\mixlabdb on
+Windows), one folder per track: <root>\\tracks\\0001 Artist - Title. ``--root`` overrides it.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ import json
 import logging
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from . import db, doctor
@@ -92,10 +96,11 @@ def cmd_add(args: argparse.Namespace, settings: Settings) -> int:
     with _connect(settings) as conn:
         for f in files:
             added = library.add_file(
-                conn, settings.data_dir, f, args.kind, tags, args.title, args.artist, args.rights
+                conn, settings.root, f, args.kind, tags, args.title, args.artist, args.rights
             )
             state = "added" if added.is_new else "already in library"
             print(f"{added.track_id:>5}  {state}: {f.name}")
+            print(f"       folder: {added.folder}")
             new_ids.append(added.track_id)
         if args.no_process:
             return 0
@@ -113,7 +118,7 @@ def _process_ids(conn, settings: Settings, ids: list[int], opts: Options, force:
             continue
         print(f"Processing track {tid} ...", flush=True)
         try:
-            _print_result(tid, library.process(conn, settings.data_dir, tid, opts))
+            _print_result(tid, library.process(conn, settings.root, tid, opts))
         except Exception as e:  # noqa: BLE001 - report and continue with the batch
             conn.rollback()
             failed += 1
@@ -157,7 +162,7 @@ def cmd_show(args: argparse.Namespace, settings: Settings) -> int:
         row = conn.execute(
             """
             SELECT t.id, t.kind, t.artist, t.title, a.bpm, a.key, a.camelot, a.key_confidence,
-                   a.time_signature, a.sections, a.gate, a.lyrics
+                   a.time_signature, a.sections, a.gate, a.lyrics, t.folder
             FROM tracks t JOIN analyses a ON a.track_id = t.id AND a.is_current
             WHERE t.id = %s
             """,
@@ -184,12 +189,14 @@ def cmd_show(args: argparse.Namespace, settings: Settings) -> int:
             """,
             (args.id,),
         ).fetchall()
-    tid, kind, artist, title, bpm, key, cam, kconf, ts, sections, gate, lyrics = row
+    tid, kind, artist, title, bpm, key, cam, kconf, ts, sections, gate, lyrics, folder = row
+    folder_path = str(settings.root / folder) if folder else None
     if args.json:
         print(
             json.dumps(
                 {
                     "id": tid,
+                    "folder": folder_path,
                     "bpm": bpm,
                     "key": key,
                     "camelot": cam,
@@ -201,6 +208,7 @@ def cmd_show(args: argparse.Namespace, settings: Settings) -> int:
         )
         return 0
     print(f"{tid} [{kind}] {artist or ''} - {title}")
+    print(f"  folder: {folder_path or '(none: add the file again)'}")
     print(f"  {bpm:.2f} BPM  {ts[0]}/{ts[1]}  {key} ({cam}, confidence {kconf:.3f})")
     print(f"  backends: {gate.get('backends')}  timings: {gate.get('timings')}")
     for w in gate.get("warnings", []):
@@ -287,6 +295,9 @@ def cmd_bench(args: argparse.Namespace, settings: Settings) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mixlab")
+    parser.add_argument(
+        "--root", help="processing root for track folders (default: MIXLAB_ROOT or C:\\mixlabdb)"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor", help="check tools, packages, database and disk")
 
@@ -328,6 +339,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = load_settings()
+    if args.root:
+        settings = replace(settings, data_dir=Path(args.root))
     handlers = {
         "add": cmd_add,
         "process": cmd_process,

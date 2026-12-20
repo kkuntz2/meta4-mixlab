@@ -1,6 +1,7 @@
 -- Mashup agent library schema (PostgreSQL 15+).
 -- Idempotent: safe to run more than once.
--- Audio lives on disk under MIXLAB_DATA_DIR, addressed by content hash.
+-- Audio lives on disk under the processing root (MIXLAB_ROOT, C:\mixlabdb on Windows),
+-- one folder per track (tracks.folder); content_hash deduplicates.
 -- These tables hold metadata, features and pointers.
 
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -13,7 +14,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
 CREATE TABLE IF NOT EXISTS tracks (
     id            bigserial PRIMARY KEY,
     content_hash  text NOT NULL UNIQUE,          -- sha256 of the original file bytes
-    file_path     text NOT NULL,                 -- path under MIXLAB_DATA_DIR
+    file_path     text NOT NULL,                 -- copy of the original, relative to the root
     original_name text NOT NULL,
     title         text,
     artist        text,
@@ -29,6 +30,10 @@ CREATE TABLE IF NOT EXISTS tracks (
     added_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS tracks_tags_idx ON tracks USING gin (tags);
+-- v2: per-track folder under the processing root, and where the file was added from.
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS folder text;       -- e.g. tracks/0001 Artist - Title
+ALTER TABLE tracks ADD COLUMN IF NOT EXISTS source_path text;  -- absolute path it was added from
+CREATE UNIQUE INDEX IF NOT EXISTS tracks_folder_idx ON tracks (folder);
 
 -- One row per analysis run, so better models can re-analyse without losing history.
 CREATE TABLE IF NOT EXISTS analyses (
@@ -178,3 +183,4 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_pick_idx ON jobs (status, run_after) WHERE status = 'queued';
 
 INSERT INTO schema_version (version) VALUES (1) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version (version) VALUES (2) ON CONFLICT DO NOTHING;

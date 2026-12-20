@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 from .config import load_settings
 
@@ -167,18 +168,28 @@ def check_database() -> list[Check]:
 
 def check_storage() -> list[Check]:
     settings = load_settings()
-    target = settings.data_dir if settings.data_dir.exists() else settings.data_dir.anchor or "."
+    root = settings.root
+    target = root if root.exists() else Path(root.anchor or ".")
     usage = shutil.disk_usage(target)
     free_gb = usage.free / 1024**3
     status = OK if free_gb >= 200 else WARN
-    exists = "" if settings.data_dir.exists() else " (folder not created yet)"
-    return [
+    exists = "" if root.exists() else " (created on first add)"
+    checks = [
         Check(
             status,
-            "data dir",
-            f"{settings.data_dir}{exists}: {free_gb:.0f} GB free (about 200 MB per song)",
+            "processing root",
+            f"{root}{exists}: {free_gb:.0f} GB free (about 200 MB per track folder)",
         )
     ]
+    if os.environ.get("MIXLAB_DATA_DIR") and not os.environ.get("MIXLAB_ROOT"):
+        checks.append(
+            Check(
+                WARN,
+                "MIXLAB_DATA_DIR",
+                "is no longer used; set MIXLAB_ROOT in .env (default C:\\mixlabdb on Windows)",
+            )
+        )
+    return checks
 
 
 def run() -> int:

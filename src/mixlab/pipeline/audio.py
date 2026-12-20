@@ -1,8 +1,9 @@
 """Audio I/O: content hashing, ffprobe metadata, ffmpeg decode, library paths.
 
-Every source file is copied into the library under its sha256 and decoded once to a
-44.1 kHz stereo working copy. Stems and analysis read the working copy, never the original.
-Paths stored in the database are relative to MIXLAB_DATA_DIR and use forward slashes.
+Every source file is copied into its track folder (see ``mixlab.layout``), identified by
+its sha256, and decoded once to a 44.1 kHz stereo working copy. Stems and analysis read
+the working copy, never the original. Paths stored in the database are relative to the
+processing root (MIXLAB_ROOT) and use forward slashes.
 """
 
 from __future__ import annotations
@@ -38,10 +39,6 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def track_dir(data_dir: Path, content_hash: str) -> Path:
-    return data_dir / "library" / content_hash[:2] / content_hash
 
 
 def rel(data_dir: Path, path: Path) -> str:
@@ -120,7 +117,7 @@ def decode_to_work(src: Path, dst: Path) -> None:
 
 def copy_original(src: Path, dst_dir: Path) -> Path:
     dst_dir.mkdir(parents=True, exist_ok=True)
-    dst = dst_dir / f"original{src.suffix.lower()}"
+    dst = dst_dir / f"source{src.suffix.lower()}"
     if not dst.exists():
         shutil.copy2(src, dst)
     return dst

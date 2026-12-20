@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import shutil
 from pathlib import Path
@@ -75,6 +76,21 @@ def test_acapella_is_not_separated(tmp_path) -> None:
     assert all(lp.bleed == 0 for lp in r.loops)
 
 
+def test_analysis_files_mirror_result(result, tmp_path) -> None:
+    import csv
+
+    from mixlab import library
+
+    library.write_analysis_files(tmp_path, 7, result)
+    data = json.loads((tmp_path / "analysis.json").read_text(encoding="utf-8"))
+    assert data["track_id"] == 7 and data["n_bars"] == result.n_bars
+    assert len(data["bars_sec"]) == result.n_bars + 1
+    with (tmp_path / "loops.csv").open(encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == len(result.loops)
+    assert all(float(r["end_sec"]) > float(r["start_sec"]) for r in rows)
+
+
 def test_detect_key_from_profile() -> None:
     a_minor = np.roll(analyse.MINOR_PROFILE, 9)
     name, cam, conf = analyse.detect_key(a_minor)
@@ -118,9 +134,19 @@ def test_library_add_process_and_pairs(song_file, tmp_path) -> None:
     with psycopg.connect(URL) as conn:
         a = library.add_file(conn, tmp_path, song_file, "full", ["test"])
         b = library.add_file(conn, tmp_path, acap, "acapella")
-        assert library.add_file(conn, tmp_path, song_file).is_new is False
+        again = library.add_file(conn, tmp_path, song_file)
+        assert again.is_new is False and again.folder == a.folder
+        assert a.folder.parent == tmp_path / "tracks"
+        assert a.folder.name.startswith(f"{a.track_id:04d} ")
+        assert (a.folder / "source.wav").exists() and (a.folder / "work.flac").exists()
         for added in (a, b):
             library.process(conn, tmp_path, added.track_id, OFFLINE)
+        manifest = json.loads((a.folder / "track.json").read_text(encoding="utf-8"))
+        assert manifest["track_id"] == a.track_id
+        assert manifest["analysis"] and manifest["n_loops"] > 0
+        assert all((tmp_path / s["file"]).exists() for s in manifest["stems"])
+        assert all(s["file"].startswith(manifest["folder"] + "/stems/") for s in manifest["stems"])
+        assert (a.folder / "analysis.json").exists() and (a.folder / "loops.csv").exists()
         n_loops = conn.execute(
             "SELECT count(*) FROM loops WHERE track_id = %s", (a.track_id,)
         ).fetchone()[0]

@@ -53,8 +53,8 @@ Notes:
   your Claude account.
 - If a command is "not recognized" after installing, open a new PowerShell window so
   the updated PATH loads.
-- Audio, stems and renders live in `MIXLAB_DATA_DIR` (default `%USERPROFILE%\mixlab-data`),
-  never in git. Plan on about 200 MB per song.
+- Processed tracks live under the processing root `MIXLAB_ROOT` (default `C:\mixlabdb`),
+  one folder per track, never in git. Plan on about 200 MB per track.
 
 ## Everyday commands
 
@@ -66,9 +66,23 @@ uv run pytest -q            # tests (database tests need TEST_DATABASE_URL)
 
 ## Building the library
 
-Keep source audio in a folder outside the repo. `add` copies each file into the library
-under `MIXLAB_DATA_DIR` (deduplicated by content hash), then separates stems, finds the
-beat grid, key, sections and lyrics, and cuts 1 to 16 bar loops into Postgres.
+Keep source audio wherever it is. `add` gives each song its own folder under the
+processing root (`MIXLAB_ROOT`, default `C:\mixlabdb`; `--root` overrides it), copies the
+file there, separates stems, finds the beat grid, key, sections and lyrics, and cuts 1 to
+16 bar loops into Postgres. Adding the same audio twice is a no-op (content hash).
+
+```
+C:\mixlabdb\tracks\0001 Skrillex - Mumbai Power\
+  track.json      database id, content hash, source path, stem ids  (folder <-> DB link)
+  source.flac     untouched copy of the original
+  work.flac       44.1 kHz stereo working copy
+  stems\htdemucs\ vocals, drums, bass, other, plus sub, drums_low, drums_high
+  analysis.json   BPM, key, beats, bars, sections, lyrics, warnings
+  loops.csv       every 1-16 bar loop with start/end seconds and scores
+```
+
+`tracks.folder` in the database holds `tracks/0001 Skrillex - Mumbai Power`; every stored
+path is relative to the root, so the root can move.
 
 ```powershell
 # time the pipeline on a 60 s excerpt first (no database, nothing stored)
