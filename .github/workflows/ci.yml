@@ -23,7 +23,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv sync --python 3.12 --extra dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: uv sync --python 3.12 --extra dev --extra render --extra features
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest -q
@@ -43,7 +44,7 @@ jobs:
             if ($errors) { $failed = $true; $errors | ForEach-Object { Write-Error "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } }
           }
           if ($failed) { exit 1 }
-      - run: uv sync --python 3.12 --extra dev --extra render
+      - run: uv sync --python 3.12 --extra dev --extra render --extra features
       - run: uv run pytest -q
       - run: uv run mixlab doctor
         continue-on-error: true

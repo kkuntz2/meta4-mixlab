@@ -61,8 +61,32 @@ Notes:
 ```powershell
 uv run mixlab doctor        # environment check
 uv run mixlab db migrate    # apply schema changes after pulling
-uv run pytest -q            # tests (schema tests need TEST_DATABASE_URL)
+uv run pytest -q            # tests (database tests need TEST_DATABASE_URL)
 ```
+
+## Building the library
+
+Keep source audio in a folder outside the repo. `add` copies each file into the library
+under `MIXLAB_DATA_DIR` (deduplicated by content hash), then separates stems, finds the
+beat grid, key, sections and lyrics, and cuts 1 to 16 bar loops into Postgres.
+
+```powershell
+# time the pipeline on a 60 s excerpt first (no database, nothing stored)
+uv run mixlab bench "D:\music\some song.flac"
+
+# add songs; official acapellas are not separated, so mark them
+uv run mixlab add "D:\music\beats" --tags bass-heavy
+uv run mixlab add "D:\music\acapellas\verse.wav" --kind acapella --bpm 92 --tags conscious
+
+uv run mixlab tracks        # library overview: BPM, key, loops, warnings
+uv run mixlab show 3        # sections, top loops per stem, best partners
+uv run mixlab process       # (re)process anything pending; --force to redo
+```
+
+The first run downloads the Demucs (htdemucs), Beat This and Whisper weights. Stems take
+roughly 1 to 2 times the song length on an i9 CPU. Pass `--no-lyrics` to skip Whisper,
+`--model htdemucs_ft` for cleaner (4x slower) stems. `--offline` uses crude filter-based
+stems and librosa beats with no downloads; it is only for smoke tests.
 
 ## Repo layout
 
@@ -72,6 +96,7 @@ docs/context.md             goals, decisions, hardware, licences
 scripts/windows/            install, database setup, doctor
 skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
+src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
 tests/
 ```
 
