@@ -1,0 +1,1008 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mixlab source explorer</title>
+<style>
+  :root {
+    --bg: #0e1014; --panel: #161920; --panel2: #1c2029; --line: #272c38; --text: #e6e9f0;
+    --dim: #8a93a6; --accent: #ffb347; --hdr: 200px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  button, select, input { font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: #3a4152; }
+  button.on { background: var(--accent); color: #111; border-color: var(--accent); }
+  #app { display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+  #side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  #side header { padding: 10px; border-bottom: 1px solid var(--line); }
+  #side h1 { font-size: 14px; margin: 0 0 8px; letter-spacing: .04em; }
+  #side h1 span { color: var(--accent); }
+  #q { width: 100%; }
+  #sideopts { display: flex; gap: 6px; margin-top: 6px; color: var(--dim); align-items: center; }
+  #list { overflow-y: auto; flex: 1; }
+  .trk { padding: 7px 10px; border-bottom: 1px solid #1a1e27; cursor: pointer; }
+  .trk:hover { background: var(--panel); }
+  .trk.sel { background: var(--panel2); box-shadow: inset 3px 0 var(--accent); }
+  .trk .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trk .m { color: var(--dim); font-size: 12px; }
+  .chip { display: inline-block; padding: 0 5px; border-radius: 3px; background: #262b36;
+    font-size: 11px; margin-right: 3px; }
+  .chip.warn { background: #4a2d1a; color: #ffb38a; }
+  #main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #empty { margin: auto; color: var(--dim); text-align: center; max-width: 520px; }
+  #empty code { color: var(--text); }
+  #track { display: none; flex-direction: column; min-height: 0; flex: 1; }
+  #thead { padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex;
+    align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  #thead h2 { margin: 0; font-size: 17px; }
+  #thead .facts { color: var(--dim); }
+  #thead .facts b { color: var(--text); font-weight: 600; }
+  #transport { display: flex; gap: 8px; align-items: center; padding: 8px 14px;
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #play { width: 92px; font-weight: 600; white-space: nowrap; }
+  #clock { font: 600 15px/1 Consolas, monospace; min-width: 210px; }
+  #clock small { color: var(--dim); font-weight: 400; }
+  .sep { width: 1px; height: 20px; background: var(--line); }
+  #lyricnow { flex: 1; min-width: 120px; color: #ffd0e4; font-style: italic;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #tl { position: relative; flex: none; border-bottom: 1px solid var(--line); user-select: none; }
+  .row { display: grid; grid-template-columns: var(--hdr) 1fr; border-bottom: 1px solid #1a1e27; }
+  .row .h { padding: 4px 8px; background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; }
+  .row .cv { position: relative; min-width: 0; }
+  .row .cv canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+    cursor: crosshair; }
+  .row.ruler, .row.secs { height: 24px; }
+  .row.ruler .h, .row.secs .h { color: var(--dim); font-size: 11px; flex-direction: row;
+    align-items: center; }
+  .lane { height: 62px; }
+  .lane .name { font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .lane .name i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .lane .name .st { color: var(--dim); font-weight: 400; font-size: 11px; margin-left: auto; }
+  .lane .ctl { display: flex; gap: 4px; align-items: center; }
+  .lane .ctl button { padding: 0 6px; font-size: 11px; line-height: 18px; }
+  .lane .ctl button.m.on { background: #6b2f2f; border-color: #6b2f2f; color: #fff; }
+  .lane .ctl button.s.on { background: #e3c84f; border-color: #e3c84f; color: #111; }
+  .lane .ctl input[type=range] { flex: 1; min-width: 0; padding: 0; accent-color: var(--dim); }
+  .lane.off canvas { opacity: .35; }
+  #overlay { position: absolute; top: 0; left: var(--hdr); width: calc(100% - var(--hdr));
+    height: 100%; pointer-events: none; }
+  #bottom { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 340px; }
+  #loops, #info { min-height: 0; display: flex; flex-direction: column; }
+  #info { border-left: 1px solid var(--line); }
+  .ph { padding: 6px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 6px;
+    align-items: center; flex-wrap: wrap; background: var(--panel); }
+  .ph b { margin-right: 4px; }
+  .scroll { overflow: auto; flex: 1; min-height: 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { padding: 3px 8px; text-align: left; white-space: nowrap; border-bottom: 1px solid #1a1e27; }
+  th { position: sticky; top: 0; background: var(--panel2); color: var(--dim); font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.lyr { white-space: normal; color: #ffd0e4; max-width: 340px; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--panel); }
+  tbody tr.act { background: #2a2416; }
+  .bar { display: inline-block; height: 6px; background: var(--accent); border-radius: 2px;
+    vertical-align: middle; }
+  #infobody { padding: 8px 10px; }
+  #infobody dl { display: grid; grid-template-columns: 90px 1fr; gap: 2px 8px; margin: 0 0 10px; }
+  #infobody dt { color: var(--dim); }
+  #infobody dd { margin: 0; word-break: break-all; }
+  .lyl { padding: 2px 6px; border-radius: 3px; cursor: pointer; }
+  .lyl:hover { background: var(--panel2); }
+  .lyl.now { background: #3a1f2d; color: #ffd0e4; }
+  .lyl span { color: var(--dim); font: 11px Consolas, monospace; margin-right: 6px; }
+  #status { position: fixed; right: 12px; bottom: 10px; background: var(--panel2);
+    border: 1px solid var(--line); padding: 6px 10px; border-radius: 4px; display: none; }
+  .tabs button { border-radius: 4px 4px 0 0; }
+  .help { color: var(--dim); font-size: 11px; }
+  kbd { font: 11px Consolas, monospace; background: #262b36; padding: 0 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <header>
+      <h1>mixlab <span>source explorer</span></h1>
+      <input id="q" placeholder="Search artist, title, key, tag..." autocomplete="off">
+      <div id="sideopts">
+        Sort
+        <select id="sort">
+          <option value="id">#</option>
+          <option value="artist">artist</option>
+          <option value="bpm">BPM</option>
+          <option value="camelot">key (Camelot)</option>
+        </select>
+        <span id="count" style="margin-left:auto"></span>
+        <button id="reload" title="Rescan track folders">&#x21bb;</button>
+      </div>
+    </header>
+    <div id="list"></div>
+  </aside>
+
+  <main id="main">
+    <div id="empty">
+      <p>Pick a track on the left.</p>
+      <p class="help">Tracks come from the folders under the processing root. Process some with
+        <code>uv run mixlab add &lt;files&gt;</code>, then press &#x21bb;.</p>
+    </div>
+
+    <section id="track">
+      <div id="thead">
+        <h2 id="ttitle"></h2>
+        <div class="facts" id="tfacts"></div>
+      </div>
+
+      <div id="transport">
+        <button id="play">&#9654; Play</button>
+        <button id="stop" title="Back to start (Home)">&#9632;</button>
+        <div id="clock">0:00.0 <small>bar 1.1</small></div>
+        <div class="sep"></div>
+        <button id="loop" title="Loop the selection (L)">Loop</button>
+        <button id="clearsel" title="Clear selection (Esc)">Clear</button>
+        <button id="click" title="Beat click from the detected grid (C)">Click</button>
+        <button id="unsolo" title="Clear all solos (0)">Unsolo</button>
+        <span id="modelbox" style="display:none">Stems <select id="model"></select></span>
+        <div class="sep"></div>
+        <button id="zout" title="Zoom out (Ctrl+wheel)">&minus;</button>
+        <button id="zfit" title="Fit whole track">Fit</button>
+        <button id="zin" title="Zoom in (Ctrl+wheel)">+</button>
+        Vol <input id="mvol" type="range" min="0" max="1.5" step="0.01" value="0.9" style="width:90px">
+        <div id="lyricnow"></div>
+      </div>
+
+      <div id="tl">
+        <div class="row secs"><div class="h">Sections</div><div class="cv"><canvas id="csecs"></canvas></div></div>
+        <div class="row ruler"><div class="h">Bars</div><div class="cv"><canvas id="cruler"></canvas></div></div>
+        <div id="lanes"></div>
+        <canvas id="overlay"></canvas>
+      </div>
+
+      <div id="bottom">
+        <div id="loops">
+          <div class="ph">
+            <b>Loops</b>
+            <select id="fstem"><option value="">all stems</option></select>
+            <select id="flen">
+              <option value="">any length</option><option>1</option><option>2</option>
+              <option>4</option><option>8</option><option>16</option>
+            </select>
+            <select id="fsort">
+              <option value="hook_score">sort: hook</option>
+              <option value="energy">sort: energy</option>
+              <option value="repetition">sort: repetition</option>
+              <option value="vocal_activity">sort: vocal</option>
+              <option value="bleed">sort: least bleed</option>
+              <option value="start_bar">sort: position</option>
+            </select>
+            <input id="flyr" placeholder="lyric contains..." style="width:140px">
+            <span id="lcount" class="help"></span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>stem</th><th>bars</th><th>len</th><th>section</th><th>energy</th>
+                <th>hook</th><th>vocal</th><th>bleed</th><th>lyric</th></tr></thead>
+              <tbody id="ltbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="info">
+          <div class="ph tabs"><button id="tabinfo" class="on">Info</button>
+            <button id="tablyr">Lyrics</button></div>
+          <div class="scroll" id="infobody"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="status"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const COLORS = {
+  mix: "#cfd6e4", vocals: "#ff5fa2", drums: "#ffb347", bass: "#5fd3ff", other: "#9b8cff",
+  piano: "#7cf29a", guitar: "#f2e35c", sub: "#2f8cff", drums_low: "#ff7b3d",
+  drums_high: "#ffd88a",
+};
+const SECTION_COLORS = {
+  intro: "#3d4a63", verse: "#7a3e6a", hook: "#b0306a", chorus: "#b0306a", drop: "#c4621b",
+  break: "#2f6b6b", build: "#8a6d1f", instrumental: "#4b5a8a", outro: "#3d4a63",
+};
+// Derived stems overlap their parents, so they start muted (otherwise the bass/drums double).
+const DEFAULT_MUTED = new Set(["mix", "sub", "drums_low", "drums_high"]);
+const PEAK_BLOCK = 512;
+
+let tracks = [];
+let cur = null;          // detail of the open track
+let loadGen = 0;
+let lanes = [];          // {name, url, color, buffer, peaks, gain, muted, solo, vol, el, canvas}
+let ctx = null, master = null;
+let playing = false, t0 = 0, offset = 0, sources = [];
+let loopOn = false, sel = null; // sel = [start, end] seconds
+let view = { start: 0, dur: 1 };
+let duration = 1;
+let clickOn = false, schedUntil = 0, schedTimer = null;
+let infoTab = "info";
+
+function status(msg) {
+  const s = $("status");
+  s.textContent = msg || "";
+  s.style.display = msg ? "block" : "none";
+}
+function fmtTime(t) {
+  t = Math.max(0, t);
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+function esc(s) { return String(s ?? ""); }
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k === "style") e.style.cssText = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k instanceof Node ? k : document.createTextNode(esc(k)));
+  return e;
+}
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
+/* ---------------- track list ---------------- */
+async function loadList() {
+  tracks = await getJSON("/api/tracks");
+  renderList();
+}
+function camelotKey(c) {
+  const m = /^(\d+)([AB])$/.exec(c || "");
+  return m ? +m[1] * 2 + (m[2] === "B" ? 1 : 0) : 999;
+}
+function renderList() {
+  const q = $("q").value.trim().toLowerCase();
+  const sort = $("sort").value;
+  let rows = tracks.filter((t) => {
+    if (!q) return true;
+    const hay = [t.track_id, t.artist, t.title, t.key, t.camelot, t.kind, ...(t.tags || [])]
+      .join(" ").toLowerCase();
+    return q.split(/\s+/).every((w) => hay.includes(w));
+  });
+  const by = {
+    id: (a, b) => (a.track_id ?? 1e9) - (b.track_id ?? 1e9),
+    artist: (a, b) => `${a.artist} ${a.title}`.localeCompare(`${b.artist} ${b.title}`),
+    bpm: (a, b) => (a.bpm ?? 1e9) - (b.bpm ?? 1e9),
+    camelot: (a, b) => camelotKey(a.camelot) - camelotKey(b.camelot) || (a.bpm ?? 0) - (b.bpm ?? 0),
+  }[sort];
+  rows.sort(by);
+  $("count").textContent = `${rows.length}/${tracks.length}`;
+  const list = $("list");
+  list.replaceChildren();
+  for (const t of rows) {
+    const meta = el("div", { class: "m" });
+    if (t.bpm) meta.append(el("span", { class: "chip" }, `${t.bpm.toFixed(1)} BPM`));
+    if (t.key) meta.append(el("span", { class: "chip" }, `${t.key} ${t.camelot || ""}`));
+    if (t.n_bars) meta.append(el("span", { class: "chip" }, `${t.n_bars} bars`));
+    if (t.kind && t.kind !== "full") meta.append(el("span", { class: "chip" }, t.kind));
+    if (!t.analysed) meta.append(el("span", { class: "chip warn" }, "not analysed"));
+    if (t.warnings && t.warnings.length)
+      meta.append(el("span", { class: "chip warn", title: t.warnings.join("\n") }, `${t.warnings.length} warn`));
+    const label = t.artist ? `${t.artist} - ${t.title}` : t.title;
+    const item = el("div", { class: "trk" + (cur && cur.summary.folder === t.folder ? " sel" : ""),
+      onclick: () => { location.hash = "#/" + encodeURIComponent(t.folder); } },
+      el("div", { class: "t", title: t.folder },
+        t.track_id != null ? `${String(t.track_id).padStart(4, "0")}  ` : "", label),
+      meta);
+    list.append(item);
+  }
+}
+
+/* ---------------- opening a track ---------------- */
+function ensureCtx() {
+  if (!ctx) {
+    ctx = new AudioContext();
+    master = ctx.createGain();
+    master.gain.value = +$("mvol").value;
+    master.connect(ctx.destination);
+  }
+  return ctx;
+}
+function audioUrl(folder, rel) {
+  return `/audio/${encodeURIComponent(folder)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+async function openTrack(folder) {
+  const gen = ++loadGen;
+  stop(true);
+  status("Loading track...");
+  let detail;
+  try {
+    detail = await getJSON(`/api/tracks/${encodeURIComponent(folder)}`);
+  } catch (e) {
+    status(`Could not open ${folder}: ${e.message}`);
+    return;
+  }
+  if (gen !== loadGen) return;
+  cur = detail;
+  sel = null; loopOn = false; $("loop").classList.remove("on");
+  $("empty").style.display = "none";
+  $("track").style.display = "flex";
+  renderHeader();
+  renderList();
+  const models = Object.keys(detail.audio.models);
+  const pref = detail.analysis?.stem_model;
+  $("modelbox").style.display = models.length > 1 ? "" : "none";
+  $("model").replaceChildren(...models.map((m) => el("option", { value: m }, m)));
+  if (models.length) $("model").value = models.includes(pref) ? pref : models[0];
+  duration = detail.summary.duration_sec || 1;
+  view = { start: 0, dur: duration };
+  renderLoops();
+  renderInfo();
+  await loadLanes(gen);
+}
+
+async function loadLanes(gen) {
+  ensureCtx();
+  const d = cur;
+  const model = $("model").value;
+  const specs = [];
+  if (d.audio.mix) specs.push({ name: "mix", file: d.audio.mix });
+  for (const s of d.audio.models[model] || []) specs.push({ name: s.stem, file: s.file });
+  for (const l of lanes) l.gain.disconnect();
+  lanes = specs.map((s) => {
+    const gain = ctx.createGain();
+    gain.connect(master);
+    return { ...s, url: audioUrl(d.summary.folder, s.file), color: COLORS[s.name] || "#a0a8b8",
+      buffer: null, peaks: null, gain, muted: DEFAULT_MUTED.has(s.name) && specs.length > 1,
+      solo: false, vol: 1, loaded: 0 };
+  });
+  if (lanes.length && lanes.every((l) => l.muted)) lanes[0].muted = false;
+  buildLaneRows();
+  applyGains();
+  layout();
+  let done = 0;
+  status(`Decoding ${lanes.length} files...`);
+  await Promise.all(lanes.map(async (lane) => {
+    try {
+      const r = await fetch(lane.url);
+      if (!r.ok) throw new Error(r.status);
+      const buf = await r.arrayBuffer();
+      if (gen !== loadGen) return;
+      lane.buffer = await ctx.decodeAudioData(buf);
+      if (gen !== loadGen) { lane.buffer = null; return; }
+      lane.peaks = computePeaks(lane.buffer);
+      duration = Math.max(duration, lane.buffer.duration);
+    } catch (e) {
+      lane.error = String(e.message || e);
+    }
+    done++;
+    if (gen === loadGen) {
+      status(done < lanes.length ? `Decoded ${done}/${lanes.length}...` : "");
+      updateLaneHeader(lane);
+      drawLane(lane);
+    }
+  }));
+  if (gen !== loadGen) return;
+  if (view.start === 0) view.dur = duration;
+  drawAll();
+  const failed = lanes.filter((l) => l.error);
+  if (failed.length) status(`Could not decode: ${failed.map((l) => l.name).join(", ")}`);
+}
+
+function computePeaks(buffer) {
+  const n = Math.ceil(buffer.length / PEAK_BLOCK);
+  const min = new Float32Array(n), max = new Float32Array(n);
+  const chans = [];
+  for (let c = 0; c < Math.min(2, buffer.numberOfChannels); c++) chans.push(buffer.getChannelData(c));
+  for (let b = 0; b < n; b++) {
+    let lo = 0, hi = 0;
+    const end = Math.min(buffer.length, (b + 1) * PEAK_BLOCK);
+    for (const ch of chans) {
+      for (let i = b * PEAK_BLOCK; i < end; i++) {
+        const v = ch[i];
+        if (v < lo) lo = v; else if (v > hi) hi = v;
+      }
+    }
+    min[b] = lo; max[b] = hi;
+  }
+  return { min, max, rate: buffer.sampleRate / PEAK_BLOCK };
+}
+
+function renderHeader() {
+  const s = cur.summary, a = cur.analysis || {};
+  $("ttitle").textContent = s.artist ? `${s.artist} - ${s.title}` : s.title;
+  const f = $("tfacts");
+  f.replaceChildren();
+  const fact = (label, val) => { if (val != null && val !== "") f.append(label, " ", el("b", {}, val), "   "); };
+  fact("#", s.track_id);
+  fact("BPM", a.bpm != null ? a.bpm.toFixed(2) : null);
+  fact("Key", a.key ? `${a.key} (${a.camelot})` : null);
+  fact("Bars", a.n_bars);
+  fact("Length", s.duration_sec ? fmtTime(s.duration_sec) : null);
+  fact("Kind", s.kind);
+  fact("Loops", cur.loops.length || null);
+}
+
+/* ---------------- lanes ---------------- */
+function buildLaneRows() {
+  const box = $("lanes");
+  box.replaceChildren();
+  const fstem = $("fstem");
+  const keep = fstem.value;
+  fstem.replaceChildren(el("option", { value: "" }, "all stems"));
+  const stems = new Set(cur.loops.map((l) => l.stem));
+  for (const s of stems) fstem.append(el("option", { value: s }, s));
+  fstem.value = stems.has(keep) ? keep : "";
+  lanes.forEach((lane, i) => {
+    const mute = el("button", { class: "m", title: `Mute (Shift+${i + 1})` }, "M");
+    const solo = el("button", { class: "s", title: `Solo (${i + 1})` }, "S");
+    const vol = el("input", { type: "range", min: "0", max: "1.5", step: "0.01", value: "1",
+      title: "Volume" });
+    const st = el("span", { class: "st" }, "loading");
+    const canvas = el("canvas");
+    const row = el("div", { class: "row lane" },
+      el("div", { class: "h" },
+        el("div", { class: "name" }, el("i", { style: `background:${lane.color}` }),
+          `${i + 1} ${lane.name}`, st),
+        el("div", { class: "ctl" }, mute, solo, vol)),
+      el("div", { class: "cv" }, canvas));
+    mute.onclick = () => { lane.muted = !lane.muted; applyGains(); };
+    solo.onclick = (e) => toggleSolo(lane, e.ctrlKey || e.metaKey);
+    vol.oninput = () => { lane.vol = +vol.value; applyGains(); };
+    vol.ondblclick = () => { vol.value = 1; lane.vol = 1; applyGains(); };
+    Object.assign(lane, { row, canvas, muteBtn: mute, soloBtn: solo, st });
+    attachPointer(canvas);
+    box.append(row);
+  });
+}
+function updateLaneHeader(lane) {
+  if (!lane.st) return;
+  lane.st.textContent = lane.error ? "failed" : lane.buffer ? "" : "loading";
+  lane.st.title = lane.error || "";
+}
+function toggleSolo(lane, additive) {
+  const was = lane.solo;
+  if (!additive) for (const l of lanes) l.solo = false;
+  lane.solo = !was;
+  applyGains();
+}
+function applyGains() {
+  const anySolo = lanes.some((l) => l.solo);
+  for (const l of lanes) {
+    const audible = anySolo ? l.solo : !l.muted;
+    const g = audible ? l.vol : 0;
+    if (ctx) l.gain.gain.setTargetAtTime(g, ctx.currentTime, 0.01);
+    if (l.row) {
+      l.row.classList.toggle("off", !audible);
+      l.muteBtn.classList.toggle("on", l.muted);
+      l.soloBtn.classList.toggle("on", l.solo);
+    }
+  }
+}
+
+/* ---------------- drawing ---------------- */
+function sizeCanvas(c) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(c.clientWidth * dpr)), h = Math.max(1, Math.round(c.clientHeight * dpr));
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  const g = c.getContext("2d");
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  return { g, w, h, dpr };
+}
+const xOf = (t, w) => ((t - view.start) / view.dur) * w;
+const tOf = (x, w) => view.start + (x / w) * view.dur;
+
+function bars() { return cur?.analysis?.bars_sec || []; }
+
+function drawLane(lane) {
+  if (!lane.canvas) return;
+  const { g, w, h } = sizeCanvas(lane.canvas);
+  g.fillStyle = "#12151b"; g.fillRect(0, 0, w, h);
+  // bar lines
+  const b = bars(), step = barStep(w);
+  g.fillStyle = "#1f2430";
+  for (let i = 0; i < b.length; i += step) { const x = Math.round(xOf(b[i], w)); if (x >= 0 && x < w) g.fillRect(x, 0, 1, h); }
+  if (!lane.peaks) {
+    g.fillStyle = "#3a4152"; g.font = `${11 * (window.devicePixelRatio || 1)}px sans-serif`;
+    g.fillText(lane.error ? `failed: ${lane.error}` : "loading...", 8, h / 2);
+    return;
+  }
+  const { min, max, rate } = lane.peaks;
+  const mid = h / 2, amp = h / 2 - 2;
+  g.fillStyle = lane.color;
+  for (let x = 0; x < w; x++) {
+    const a = Math.floor(tOf(x, w) * rate), z = Math.max(a + 1, Math.floor(tOf(x + 1, w) * rate));
+    if (z <= 0 || a >= min.length) continue;
+    let lo = 0, hi = 0;
+    for (let i = Math.max(0, a); i < Math.min(min.length, z); i++) {
+      if (min[i] < lo) lo = min[i];
+      if (max[i] > hi) hi = max[i];
+    }
+    const y0 = mid - hi * amp, y1 = mid - lo * amp;
+    g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+  }
+}
+function barStep(w) {
+  const b = bars();
+  if (b.length < 2) return 1;
+  const barPx = ((b[b.length - 1] - b[0]) / (b.length - 1)) / view.dur * w;
+  const dpr = window.devicePixelRatio || 1;
+  for (const s of [1, 2, 4, 8, 16, 32, 64]) if (barPx * s >= 34 * dpr) return s;
+  return 128;
+}
+function drawRuler() {
+  const { g, w, h, dpr } = sizeCanvas($("cruler"));
+  g.fillStyle = "#161920"; g.fillRect(0, 0, w, h);
+  const b = bars(), step = barStep(w);
+  g.font = `${10 * dpr}px Consolas, monospace`;
+  if (!b.length) {
+    // no grid: seconds
+    const sec = [1, 2, 5, 10, 15, 30, 60].find((s) => (s / view.dur) * w >= 50 * dpr) || 120;
+    g.fillStyle = "#8a93a6";
+    for (let t = Math.ceil(view.start / sec) * sec; t < view.start + view.dur; t += sec) {
+      const x = xOf(t, w); g.fillRect(x, h * 0.5, 1, h * 0.5); g.fillText(fmtTime(t).replace(/\.\d$/, ""), x + 3, h * 0.6);
+    }
+    return;
+  }
+  for (let i = 0; i < b.length; i += 1) {
+    const x = Math.round(xOf(b[i], w));
+    if (x < -50 || x > w) continue;
+    const major = i % step === 0;
+    if (!major && step > 4) continue;
+    g.fillStyle = major ? "#8a93a6" : "#3a4152";
+    g.fillRect(x, major ? h * 0.35 : h * 0.7, 1, h);
+    if (major && i < b.length - 1) g.fillText(String(i + 1), x + 3, h * 0.6);
+  }
+}
+function drawSections() {
+  const { g, w, h, dpr } = sizeCanvas($("csecs"));
+  g.fillStyle = "#161920"; g.fillRect(0, 0, w, h);
+  const secs = cur?.analysis?.sections || [], b = bars();
+  g.font = `600 ${10.5 * dpr}px "Segoe UI", sans-serif`;
+  g.textBaseline = "middle";
+  for (const s of secs) {
+    const t0s = b[s.start_bar], t1s = b[s.end_bar] ?? duration;
+    if (t0s == null) continue;
+    const x0 = xOf(t0s, w), x1 = xOf(t1s, w);
+    if (x1 < 0 || x0 > w) continue;
+    g.fillStyle = SECTION_COLORS[s.label] || "#4b5a8a";
+    g.fillRect(x0 + 1, 2 * dpr, Math.max(1, x1 - x0 - 2), h - 4 * dpr);
+    const label = `${s.group || ""} ${s.label}`.trim();
+    if (x1 - x0 > 30 * dpr) {
+      g.save(); g.beginPath(); g.rect(x0, 0, x1 - x0 - 2, h); g.clip();
+      g.fillStyle = "#fff"; g.fillText(label, Math.max(x0, 0) + 5, h / 2);
+      g.restore();
+    }
+  }
+}
+function drawOverlay() {
+  const c = $("overlay");
+  const { g, w, h, dpr } = sizeCanvas(c);
+  g.clearRect(0, 0, w, h);
+  if (sel) {
+    const x0 = xOf(sel[0], w), x1 = xOf(sel[1], w);
+    g.fillStyle = loopOn ? "rgba(255,179,71,0.16)" : "rgba(200,210,230,0.10)";
+    g.fillRect(x0, 0, x1 - x0, h);
+    g.fillStyle = loopOn ? "#ffb347" : "#8a93a6";
+    g.fillRect(x0, 0, dpr, h); g.fillRect(x1 - dpr, 0, dpr, h);
+  }
+  const x = xOf(position(), w);
+  g.fillStyle = "#fff";
+  g.fillRect(Math.round(x), 0, Math.max(1, dpr), h);
+}
+function drawAll() {
+  if (!cur) return;
+  drawSections(); drawRuler();
+  for (const l of lanes) drawLane(l);
+  drawOverlay();
+}
+function layout() { drawAll(); }
+
+/* ---------------- transport ---------------- */
+function position() {
+  if (!playing) return offset;
+  return wrap(offset + (ctx.currentTime - t0));
+}
+function wrap(p) {
+  if (loopOn && sel && p >= sel[1]) {
+    const len = sel[1] - sel[0];
+    return sel[0] + ((p - sel[0]) % len);
+  }
+  return p;
+}
+function play() {
+  ensureCtx();
+  if (ctx.state === "suspended") ctx.resume();
+  if (!lanes.some((l) => l.buffer)) return;
+  if (loopOn && sel && (offset < sel[0] || offset >= sel[1])) offset = sel[0];
+  if (offset >= duration) offset = 0;
+  t0 = ctx.currentTime + 0.03;
+  sources = [];
+  for (const l of lanes) {
+    if (!l.buffer) continue;
+    const src = ctx.createBufferSource();
+    src.buffer = l.buffer;
+    if (loopOn && sel) { src.loop = true; src.loopStart = sel[0]; src.loopEnd = sel[1]; }
+    src.connect(l.gain);
+    src.start(t0, Math.min(offset, l.buffer.duration));
+    sources.push(src);
+  }
+  playing = true;
+  schedUntil = t0;
+  $("play").textContent = "❚❚ Pause";
+}
+function pause() {
+  if (!playing) return;
+  offset = position();
+  for (const s of sources) { try { s.stop(); } catch (e) { /* already stopped */ } }
+  sources = [];
+  playing = false;
+  $("play").textContent = "▶ Play";
+}
+function stop(toStart) {
+  pause();
+  if (toStart) offset = 0;
+}
+function seek(t) {
+  const was = playing;
+  pause();
+  offset = Math.max(0, Math.min(duration, t));
+  if (was) play();
+  followView(true);
+}
+function restartIfPlaying() { if (playing) { const p = position(); pause(); offset = p; play(); } }
+function setLoop(on) {
+  loopOn = on && !!sel;
+  $("loop").classList.toggle("on", loopOn);
+  restartIfPlaying();
+}
+function setSel(a, b, loop = true) {
+  if (b < a) [a, b] = [b, a];
+  if (b - a < 0.05) return;
+  sel = [Math.max(0, a), Math.min(duration, b)];
+  if (loop) { loopOn = true; $("loop").classList.add("on"); }
+  if (playing) { const p = position(); pause(); offset = loopOn && (p < sel[0] || p >= sel[1]) ? sel[0] : p; play(); }
+  else if (loopOn) offset = sel[0];
+}
+function snap(t) {
+  const b = bars();
+  if (!b.length) return t;
+  let best = b[0];
+  for (const x of b) if (Math.abs(x - t) < Math.abs(best - t)) best = x;
+  return best;
+}
+function barAt(t) {
+  const b = bars();
+  if (!b.length || t < b[0]) return null;
+  let lo = 0, hi = b.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (b[m] <= t) lo = m; else hi = m - 1; }
+  const len = (b[lo + 1] ?? b[lo] + 2) - b[lo];
+  const bpb = cur.analysis.beats_per_bar || 4;
+  const beat = Math.min(bpb, Math.floor(((t - b[lo]) / len) * bpb) + 1);
+  return { bar: lo, beat: Math.max(1, beat) };
+}
+function followView(force) {
+  const p = position();
+  if (p < view.start || p > view.start + view.dur) {
+    view.start = Math.max(0, Math.min(duration - view.dur, p - view.dur * 0.1));
+    drawAll();
+  } else if (force) drawOverlay();
+}
+
+/* ---------------- beat click ---------------- */
+function scheduleClicks() {
+  if (!playing || !clickOn || !cur?.analysis?.beats) return;
+  const ahead = ctx.currentTime + 0.15;
+  if (schedUntil < ctx.currentTime) schedUntil = Math.max(ctx.currentTime, t0);
+  if (schedUntil >= ahead) return;
+  const beats = cur.analysis.beats, downs = new Set((cur.analysis.downbeats || []).map((x) => x.toFixed(3)));
+  // song positions covered by ctx time [schedUntil, ahead)
+  const segs = [];
+  const p0 = offset + (schedUntil - t0), p1 = offset + (ahead - t0);
+  if (loopOn && sel) {
+    const len = sel[1] - sel[0];
+    let ctxStart = schedUntil, p = wrap(p0);
+    let remaining = ahead - schedUntil;
+    while (remaining > 1e-6) {
+      const seg = Math.min(remaining, sel[1] - p);
+      segs.push([p, p + seg, ctxStart - p]);
+      ctxStart += seg; remaining -= seg; p = sel[0];
+      if (len <= 0) break;
+    }
+  } else {
+    segs.push([p0, p1, t0 - offset]);
+  }
+  for (const [a, b, shift] of segs) {
+    for (const bt of beats) {
+      if (bt < a || bt >= b) continue;
+      const when = bt + shift;
+      if (when < ctx.currentTime) continue;
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.frequency.value = downs.has(bt.toFixed(3)) ? 1760 : 1100;
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(0.5, when + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(when); osc.stop(when + 0.06);
+    }
+  }
+  schedUntil = ahead;
+}
+
+/* ---------------- pointer on the timeline ---------------- */
+function attachPointer(canvas) {
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !cur) return;
+    const r = canvas.getBoundingClientRect();
+    const tAt = (cx) => view.start + ((cx - r.left) / r.width) * view.dur;
+    const start = tAt(e.clientX), x0 = e.clientX;
+    let dragging = false;
+    const move = (ev) => {
+      if (!dragging && Math.abs(ev.clientX - x0) > 4) dragging = true;
+      if (dragging) {
+        const a = ev.shiftKey ? start : snap(start), b = ev.shiftKey ? tAt(ev.clientX) : snap(tAt(ev.clientX));
+        sel = [Math.min(a, b), Math.max(a, b)];
+        drawOverlay();
+      }
+    };
+    const up = (ev) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      if (dragging && sel && sel[1] - sel[0] > 0.05) setSel(sel[0], sel[1], true);
+      else if (canvas.id === "csecs") clickSection(start);
+      else seek(start);
+      drawOverlay();
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  });
+}
+function clickSection(t) {
+  const b = bars();
+  const s = (cur.analysis?.sections || []).find((s) => b[s.start_bar] <= t && t < (b[s.end_bar] ?? duration));
+  if (!s) return seek(t);
+  setSel(b[s.start_bar], b[s.end_bar] ?? duration, true);
+  seek(b[s.start_bar]);
+  if (!playing) play();
+}
+function zoom(factor, atT) {
+  const nd = Math.max(0.5, Math.min(duration, view.dur * factor));
+  const at = atT ?? (playing ? position() : view.start + view.dur / 2);
+  const frac = (at - view.start) / view.dur;
+  view.dur = nd;
+  view.start = Math.max(0, Math.min(duration - nd, at - frac * nd));
+  drawAll();
+}
+attachPointer($("csecs"));
+attachPointer($("cruler"));
+$("tl").addEventListener("wheel", (e) => {
+  if (!cur) return;
+  const c = $("overlay").getBoundingClientRect();
+  if (e.clientX < c.left) return;
+  e.preventDefault();
+  if (e.ctrlKey || e.altKey) {
+    zoom(e.deltaY > 0 ? 1.25 : 0.8, view.start + ((e.clientX - c.left) / c.width) * view.dur);
+  } else {
+    const d = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / c.width * view.dur;
+    view.start = Math.max(0, Math.min(duration - view.dur, view.start + d));
+    drawAll();
+  }
+}, { passive: false });
+
+/* ---------------- loops table ---------------- */
+function renderLoops() {
+  const stem = $("fstem").value, len = $("flen").value, key = $("fsort").value;
+  const lyr = $("flyr").value.trim().toLowerCase();
+  let rows = cur.loops.filter((l) => (!stem || l.stem === stem) && (!len || l.length_bars === +len) &&
+    (!lyr || (l.lyric_text || "").toLowerCase().includes(lyr)));
+  if (key === "start_bar") rows.sort((a, b) => a.start_bar - b.start_bar || a.length_bars - b.length_bars);
+  else if (key === "bleed") rows.sort((a, b) => (a.bleed ?? 9) - (b.bleed ?? 9));
+  else rows.sort((a, b) => (b[key] ?? -9) - (a[key] ?? -9));
+  const total = rows.length;
+  rows = rows.slice(0, 300);
+  $("lcount").textContent = cur.loops.length ? `${total} of ${cur.loops.length}${total > 300 ? " (top 300 shown)" : ""}` : "no loops.csv";
+  const meter = (v) => {
+    const td = el("td", { class: "num" });
+    if (v == null) return td;
+    td.append(el("span", { class: "bar", style: `width:${Math.round(Math.max(0, Math.min(1, v)) * 36)}px` }),
+      ` ${v.toFixed(2)}`);
+    return td;
+  };
+  const body = $("ltbody");
+  body.replaceChildren();
+  for (const l of rows) {
+    const tr = el("tr", { title: "Click: loop this region with only this stem. Shift+click: keep the other stems." },
+      el("td", {}, el("i", { style: `display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:${COLORS[l.stem] || "#aaa"}` }), l.stem),
+      el("td", { class: "num" }, l.length_bars > 1 ? `${l.start_bar + 1}-${l.start_bar + l.length_bars}` : `${l.start_bar + 1}`),
+      el("td", { class: "num" }, l.length_bars),
+      el("td", {}, l.section_label || ""),
+      el("td", { class: "num" }, l.energy != null ? l.energy.toFixed(1) : ""), meter(l.hook_score), meter(l.vocal_activity), meter(l.bleed),
+      el("td", { class: "lyr" }, l.lyric_text || ""));
+    tr.addEventListener("click", (e) => playLoop(l, tr, e.shiftKey));
+    body.append(tr);
+  }
+}
+function playLoop(l, tr, keepOthers) {
+  for (const r of $("ltbody").children) r.classList.remove("act");
+  tr.classList.add("act");
+  const b = bars();
+  const a = l.start_sec ?? b[l.start_bar], z = l.end_sec ?? b[l.start_bar + l.length_bars];
+  if (a == null || z == null) return;
+  if (!keepOthers) {
+    const lane = lanes.find((x) => x.name === l.stem);
+    for (const x of lanes) x.solo = x === lane;
+    applyGains();
+  }
+  if (z - a < view.dur * 0.05 || a < view.start || z > view.start + view.dur) {
+    view.dur = Math.min(duration, Math.max((z - a) * 3, 4));
+    view.start = Math.max(0, Math.min(duration - view.dur, a - (z - a)));
+    drawAll();
+  }
+  setSel(a, z, true);
+  seek(a);
+  if (!playing) play();
+}
+
+/* ---------------- info and lyrics ---------------- */
+function renderInfo() {
+  const box = $("infobody");
+  box.replaceChildren();
+  $("tabinfo").classList.toggle("on", infoTab === "info");
+  $("tablyr").classList.toggle("on", infoTab === "lyrics");
+  if (!cur) return;
+  const a = cur.analysis || {}, m = cur.manifest || {}, s = cur.summary;
+  if (infoTab === "lyrics") {
+    const lines = a.lyrics || [];
+    if (!lines.length) box.append(el("p", { class: "help" }, "No lyrics in analysis.json."));
+    lines.forEach((ln, i) => {
+      const d = el("div", { class: "lyl", "data-i": i }, el("span", {}, fmtTime(ln.start_sec)), ln.text);
+      d.addEventListener("click", () => seek(ln.start_sec));
+      box.append(d);
+    });
+    return;
+  }
+  const dl = el("dl");
+  const row = (k, v) => { if (v != null && v !== "") dl.append(el("dt", {}, k), el("dd", {}, v)); };
+  row("Folder", s.folder);
+  row("Track id", s.track_id);
+  row("Kind", s.kind);
+  row("Tags", (s.tags || []).join(", "));
+  row("BPM", a.bpm);
+  row("Key", a.key ? `${a.key} (${a.camelot}), confidence ${a.key_confidence ?? "?"}` : null);
+  row("Bars", a.n_bars != null ? `${a.n_bars} x ${a.beats_per_bar || 4} beats` : null);
+  row("Stems", Object.keys(cur.audio.models).join(", ") || "none yet");
+  row("Beats via", a.gate?.backends?.beats);
+  row("Pipeline", a.pipeline_version);
+  row("Source", m.source_path || m.original_name);
+  row("Rights", m.rights_note);
+  box.append(dl);
+  const warns = a.gate?.warnings || [];
+  if (warns.length) {
+    box.append(el("b", {}, "Warnings"));
+    const ul = el("ul", { style: "margin:4px 0 10px;padding-left:18px;color:#ffb38a" });
+    for (const w of warns) ul.append(el("li", {}, w));
+    box.append(ul);
+  }
+  if (a.sections?.length) {
+    box.append(el("b", {}, "Sections"));
+    const t = el("table", { style: "margin-top:4px" });
+    const tb = el("tbody");
+    for (const sc of a.sections) {
+      const tr = el("tr", {}, el("td", {}, `${sc.group || ""} ${sc.label}`),
+        el("td", { class: "num" }, `${sc.start_bar + 1}-${sc.end_bar}`),
+        el("td", { class: "num" }, `E ${sc.energy}`), el("td", { class: "num" }, `V ${sc.vocal}`));
+      tr.addEventListener("click", () => { const b = bars(); setSel(b[sc.start_bar], b[sc.end_bar] ?? duration, true); seek(b[sc.start_bar]); if (!playing) play(); });
+      tb.append(tr);
+    }
+    t.append(tb);
+    box.append(t);
+  }
+  box.append(el("p", { class: "help", style: "margin-top:14px" },
+    "Keys: ", el("kbd", {}, "Space"), " play  ", el("kbd", {}, "1-9"), " solo lane  ",
+    el("kbd", {}, "Shift+1-9"), " mute  ", el("kbd", {}, "0"), " unsolo  ", el("kbd", {}, "L"), " loop  ",
+    el("kbd", {}, "Esc"), " clear  ", el("kbd", {}, "C"), " click  ", el("kbd", {}, "\u2190 \u2192"), " bar  ",
+    el("kbd", {}, "Home"), " start. Drag on the timeline to select bars (Shift: no snap), click a section to loop it, Ctrl+wheel to zoom. Ctrl+click S to solo several."));
+}
+let lastLyric = -1;
+function updateLyric(p) {
+  const lines = cur?.analysis?.lyrics || [];
+  let idx = -1;
+  for (let i = 0; i < lines.length; i++) if (lines[i].start_sec <= p && p < lines[i].end_sec + 0.3) { idx = i; break; }
+  if (idx === lastLyric) return;
+  lastLyric = idx;
+  $("lyricnow").textContent = idx >= 0 ? lines[idx].text : "";
+  if (infoTab === "lyrics") {
+    for (const d of $("infobody").querySelectorAll(".lyl")) {
+      const on = +d.dataset.i === idx;
+      d.classList.toggle("now", on);
+      if (on) d.scrollIntoView({ block: "nearest" });
+    }
+  }
+}
+
+/* ---------------- frame loop ---------------- */
+function frame() {
+  if (cur) {
+    if (playing) {
+      const p = position();
+      if (!loopOn && p >= duration) { pause(); offset = 0; }
+      followView(false);
+      scheduleClicks();
+    }
+    const p = position();
+    const ba = barAt(p);
+    const clock = $("clock");
+    clock.replaceChildren(fmtTime(p) + " ",
+      el("small", {}, ba ? `bar ${ba.bar + 1}.${ba.beat}` : bars().length ? "pickup" : ""));
+    updateLyric(p);
+    drawOverlay();
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- wiring ---------------- */
+$("q").addEventListener("input", renderList);
+$("sort").addEventListener("change", renderList);
+$("reload").addEventListener("click", loadList);
+$("play").addEventListener("click", () => (playing ? pause() : play()));
+$("stop").addEventListener("click", () => { stop(true); followView(true); });
+$("loop").addEventListener("click", () => setLoop(!loopOn));
+$("clearsel").addEventListener("click", () => { sel = null; setLoop(false); });
+$("click").addEventListener("click", () => { clickOn = !clickOn; $("click").classList.toggle("on", clickOn); schedUntil = 0; });
+$("unsolo").addEventListener("click", () => { for (const l of lanes) l.solo = false; applyGains(); });
+$("mvol").addEventListener("input", () => { if (master) master.gain.value = +$("mvol").value; });
+$("model").addEventListener("change", () => { stop(false); const gen = ++loadGen; loadLanes(gen); });
+$("zin").addEventListener("click", () => zoom(0.5));
+$("zout").addEventListener("click", () => zoom(2));
+$("zfit").addEventListener("click", () => { view = { start: 0, dur: duration }; drawAll(); });
+for (const id of ["fstem", "flen", "fsort"]) $(id).addEventListener("change", renderLoops);
+$("flyr").addEventListener("input", renderLoops);
+$("tabinfo").addEventListener("click", () => { infoTab = "info"; renderInfo(); });
+$("tablyr").addEventListener("click", () => { infoTab = "lyrics"; lastLyric = -2; renderInfo(); });
+window.addEventListener("resize", drawAll);
+window.addEventListener("hashchange", route);
+document.addEventListener("keydown", (e) => {
+  if (!cur || e.target.matches("input, select, textarea")) return;
+  const k = e.key;
+  if (k === " ") { e.preventDefault(); playing ? pause() : play(); }
+  else if (k === "l" || k === "L") setLoop(!loopOn);
+  else if (k === "Escape") { sel = null; setLoop(false); }
+  else if (k === "c" || k === "C") $("click").click();
+  else if (k === "Home") { seek(0); }
+  else if (k === "0") $("unsolo").click();
+  else if (k === "ArrowRight" || k === "ArrowLeft") {
+    e.preventDefault();
+    const b = bars(), p = position();
+    if (!b.length) return seek(p + (k === "ArrowRight" ? 2 : -2));
+    const ba = barAt(p) || { bar: -1 };
+    if (ba.bar < 0) return seek(k === "ArrowRight" ? b[0] : 0);
+    const target = k === "ArrowRight" ? b[Math.min(b.length - 1, ba.bar + 1)]
+      : (p - b[ba.bar] > 0.25 ? b[ba.bar] : b[Math.max(0, ba.bar - 1)]);
+    seek(target);
+  } else {
+    const code = /^Digit([1-9])$/.exec(e.code);
+    if (code) {
+      const lane = lanes[+code[1] - 1];
+      if (!lane) return;
+      if (e.shiftKey) { lane.muted = !lane.muted; applyGains(); }
+      else toggleSolo(lane, e.ctrlKey || e.metaKey);
+    }
+  }
+});
+function route() {
+  const m = /^#\/(.+)$/.exec(location.hash);
+  if (m) openTrack(decodeURIComponent(m[1]));
+}
+loadList().then(route).catch((e) => status(`Could not list tracks: ${e.message}`));
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

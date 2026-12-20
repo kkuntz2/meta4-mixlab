@@ -102,6 +102,26 @@ roughly 1 to 2 times the song length on an i9 CPU. Pass `--no-lyrics` to skip Wh
 `--model htdemucs_ft` for cleaner (4x slower) stems. `--offline` uses crude filter-based
 stems and librosa beats with no downloads; it is only for smoke tests.
 
+## Listening to the components (source explorer)
+
+```powershell
+uv run mixlab explore       # opens http://127.0.0.1:8765 in your browser
+```
+
+One page instead of a media player per stem. Pick a track on the left and every stem
+(plus the full mix) loads as a lane that plays in sync, with mute, solo and volume per
+lane. The derived lanes (`sub`, `drums_low`, `drums_high`) and the full mix start muted
+so the stems sum back to the song. Sections and bar numbers come from `analysis.json`;
+click a section to loop it, drag across the timeline to loop whole bars, and turn on
+**Click** to hear the detected beat grid over the audio. The loops table (from
+`loops.csv`) filters by stem and length and sorts by hook, energy or bleed; clicking a
+row loops those bars with that stem soloed. Keys: Space play, 1-9 solo lane, Shift+1-9
+mute, 0 unsolo, L loop, Esc clear, arrows jump a bar, C click, Ctrl+wheel zoom.
+
+It reads the track folders directly (no database needed), serves only on 127.0.0.1, and
+uses `--root` / `MIXLAB_ROOT` like every other command. `--port` and `--no-browser` are
+available. Use Chrome or Edge: they decode the FLAC stems.
+
 ## Repo layout
 
 ```
@@ -111,6 +131,7 @@ scripts/windows/            install, database setup, doctor
 skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
 src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
+src/mixlab/explorer/        `mixlab explore`: local server + one-page stem player
 tests/
 ```
 

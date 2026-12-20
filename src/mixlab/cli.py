@@ -3,6 +3,7 @@
 Setup:    mixlab doctor | mixlab db init | mixlab db migrate
 Library:  mixlab add FILES... | mixlab process [IDS...] | mixlab tracks | mixlab show ID
 Timing:   mixlab bench FILE
+Explore:  mixlab explore   (local web page to browse tracks and play their stems)
 
 Processed tracks live under the processing root (MIXLAB_ROOT, default C:\\mixlabdb on
 Windows), one folder per track: <root>\\tracks\\0001 Artist - Title. ``--root`` overrides it.
@@ -336,6 +337,12 @@ def main(argv: list[str] | None = None) -> int:
     p_bench.add_argument("--kind", choices=KINDS, default="full")
     _add_pipeline_args(p_bench)
 
+    p_exp = sub.add_parser(
+        "explore", help="open the source explorer: browse tracks and listen to their stems"
+    )
+    p_exp.add_argument("--port", type=int, default=8765)
+    p_exp.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = load_settings()
@@ -354,6 +361,11 @@ def main(argv: list[str] | None = None) -> int:
         except audio.ToolMissing as e:
             print(f"ERROR: {e}", file=sys.stderr)
             return 2
+    if args.cmd == "explore":
+        from .explorer import serve
+
+        serve(settings.root, port=args.port, open_browser=not args.no_browser)
+        return 0
     if args.cmd == "doctor":
         return doctor.run()
     if args.cmd == "db" and args.db_cmd == "init":
