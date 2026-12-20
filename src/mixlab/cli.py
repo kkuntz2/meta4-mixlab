@@ -3,6 +3,8 @@
 Setup:    mixlab doctor | mixlab db init | mixlab db migrate
 Library:  mixlab add FILES... | mixlab process [IDS...] | mixlab tracks | mixlab show ID
 Timing:   mixlab bench FILE
+Mixing:   mixlab mix IDS... --skill NAME | --system-file FILE  --prompt TEXT
+          mixlab render <mix folder or arrangement.json>
 
 Processed tracks live under the processing root (MIXLAB_ROOT, default C:\\mixlabdb on
 Windows), one folder per track: <root>\\tracks\\0001 Artist - Title. ``--root`` overrides it.
@@ -236,6 +238,72 @@ def cmd_show(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_mix(args: argparse.Namespace, settings: Settings) -> int:
+    from . import mix
+
+    system = args.system
+    if args.system_file:
+        system = Path(args.system_file).read_text(encoding="utf-8")
+    prompt = args.prompt
+    if args.prompt_file:
+        prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    if not args.skill and not system:
+        print("Give --skill NAME, or --system / --system-file to override it.", file=sys.stderr)
+        return 2
+    req = mix.MixRequest(
+        track_ids=args.ids,
+        prompt=prompt,
+        skill=args.skill,
+        system_override=system,
+        arranger=args.arranger,
+        model=args.model,
+        bars=args.bars,
+        dry_run=args.dry_run,
+        target_lufs=args.lufs,
+    )
+    with _connect(settings) as conn:
+        try:
+            res = mix.run(conn, settings.root, req)
+        except (LookupError, FileNotFoundError, ValueError, RuntimeError) as e:
+            print(f"mix failed: {e}", file=sys.stderr)
+            return 1
+    if req.dry_run:
+        print(f"Dry run {res.run_id}: prompts written to {res.folder}")
+        return 0
+    r = res.report["render"]
+    print(
+        f"Mix {res.run_id}: {r['bars']} bars, {r['seconds']:.0f}s, {r['clips']} clips, "
+        f"{r['output_lufs']} LUFS  ({res.report['timings']['total_sec']}s)"
+    )
+    print(f"  {res.wav}")
+    for e in res.errors:
+        print(f"  ERROR {e}")
+    for w in res.warnings:
+        print(f"  WARN {w}")
+    print("  Edit arrangement.json and run `mixlab render` on the folder to re-render.")
+    return 0
+
+
+def cmd_render(args: argparse.Namespace, settings: Settings) -> int:
+    from . import mix
+
+    path = Path(args.path)
+    if path.is_dir():
+        path = path / "arrangement.json"
+    with _connect(settings) as conn:
+        try:
+            stats = mix.rerender(conn, settings.root, path)
+        except (LookupError, ValueError, RuntimeError) as e:
+            print(f"render failed: {e}", file=sys.stderr)
+            return 1
+    print(
+        f"Rendered {path.parent / 'mix.wav'}: {stats['seconds']:.0f}s, {stats['output_lufs']} LUFS"
+    )
+    for w in stats["warnings"]:
+        print(f"  WARN {w}")
+    return 0
+
+
 def cmd_bench(args: argparse.Namespace, settings: Settings) -> int:
     import subprocess
 
@@ -336,6 +404,30 @@ def main(argv: list[str] | None = None) -> int:
     p_bench.add_argument("--kind", choices=KINDS, default="full")
     _add_pipeline_args(p_bench)
 
+    p_mix = sub.add_parser(
+        "mix", help="arrange processed tracks with a skill and your prompt, render a WAV"
+    )
+    p_mix.add_argument("ids", nargs="+", type=int, help="processed track ids (see `tracks`)")
+    style = p_mix.add_mutually_exclusive_group()
+    style.add_argument("--skill", help="skill name under skills/ (e.g. conscious-bass) or path")
+    style.add_argument("--system", help="system prompt text that replaces the skill")
+    style.add_argument("--system-file", help="file with a system prompt that replaces the skill")
+    req_prompt = p_mix.add_mutually_exclusive_group(required=True)
+    req_prompt.add_argument("--prompt", help="what you want from this mix")
+    req_prompt.add_argument("--prompt-file", help="file with the prompt")
+    p_mix.add_argument("--arranger", choices=("claude", "rules"), default="claude",
+                       help="claude: Claude Code on your plan; rules: no-AI test layout")  # fmt: skip
+    p_mix.add_argument("--model", help="Claude model alias, e.g. opus or sonnet")
+    p_mix.add_argument("--bars", type=int, help="target length in bars")
+    p_mix.add_argument("--lufs", type=float, help="master loudness (default from the skill)")
+    p_mix.add_argument("--dry-run", action="store_true",
+                       help="write the prompts to the mix folder without calling Claude")  # fmt: skip
+
+    p_render = sub.add_parser(
+        "render", help="re-render a mix folder after editing arrangement.json"
+    )
+    p_render.add_argument("path")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = load_settings()
@@ -347,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
         "tracks": cmd_tracks,
         "show": cmd_show,
         "bench": cmd_bench,
+        "mix": cmd_mix,
+        "render": cmd_render,
     }
     if args.cmd in handlers:
         try:

@@ -102,6 +102,26 @@ roughly 1 to 2 times the song length on an i9 CPU. Pass `--no-lyrics` to skip Wh
 `--model htdemucs_ft` for cleaner (4x slower) stems. `--offline` uses crude filter-based
 stems and librosa beats with no downloads; it is only for smoke tests.
 
+## Making a mix
+
+Mixing is separate from processing and only reads tracks that are already processed.
+It needs a style (a skill, or your own system prompt in its place) and a prompt.
+
+```powershell
+uv run mixlab tracks                       # find the ids
+uv run mixlab mix 1 2 --skill conscious-bass --prompt "verse from 2 over the drop of 1, long build, end on the hook"
+uv run mixlab mix 1 2 --system-file my-style.md --prompt-file brief.md --bars 96
+```
+
+The arranger is Claude Code running headless on your Claude plan (`claude` must be on
+PATH and signed in; no API key). Each run gets a folder under `<root>\mixes\`:
+`arrangement.json` (every clip with a one-line why), `mix.wav`, the exact prompts, and
+`report.json` with warnings and loudness. Edit `arrangement.json` and re-render with
+`uv run mixlab render "<root>\mixes\0001 ..."`.
+
+Useful flags: `--model opus|sonnet`, `--lufs -9`, `--dry-run` (write the prompts only,
+no Claude call), `--arranger rules` (a fixed, non-AI layout to test rendering).
+
 ## Repo layout
 
 ```
@@ -111,6 +131,7 @@ scripts/windows/            install, database setup, doctor
 skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
 src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
+src/mixlab/mix/             arranger (claude -p / rules), validation, renderer
 tests/
 ```
 
