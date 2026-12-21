@@ -1061,6 +1061,10 @@ dev = [
 embeddings = [
     { name = "laion-clap" },
 ]
+features = [
+    { name = "librosa" },
+    { name = "scipy" },
+]
 render = [
     { name = "pedalboard" },
     { name = "pyloudnorm" },
@@ -1080,7 +1084,8 @@ requires-dist = [
     { name = "demucs", marker = "extra == 'separation'", specifier = ">=4.0.1" },
     { name = "faster-whisper", marker = "extra == 'analysis'", specifier = ">=1.0" },
     { name = "laion-clap", marker = "extra == 'embeddings'", specifier = ">=1.1.6" },
-    { name = "librosa", marker = "extra == 'analysis'", specifier = ">=0.10.2" },
+    { name = "librosa", marker = "extra == 'features'", specifier = ">=0.10.2" },
+    { name = "meta4-mixlab", extras = ["features"], marker = "extra == 'analysis'" },
     { name = "numpy", specifier = ">=1.26,<2.3" },
     { name = "pedalboard", marker = "extra == 'render'", specifier = ">=0.9.8" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
@@ -1089,12 +1094,12 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
-    { name = "scipy", marker = "extra == 'analysis'", specifier = ">=1.13" },
+    { name = "scipy", marker = "extra == 'features'", specifier = ">=1.13" },
     { name = "soundfile", specifier = ">=0.12" },
     { name = "torch", marker = "extra == 'separation'", specifier = ">=2.4" },
     { name = "torchaudio", marker = "extra == 'separation'", specifier = ">=2.4" },
 ]
-provides-extras = ["separation", "analysis", "render", "embeddings", "dev"]
+provides-extras = ["separation", "features", "analysis", "render", "embeddings", "dev"]
 
 [[package]]
 name = "ml-collections"

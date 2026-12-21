@@ -53,16 +53,105 @@ Notes:
   your Claude account.
 - If a command is "not recognized" after installing, open a new PowerShell window so
   the updated PATH loads.
-- Audio, stems and renders live in `MIXLAB_DATA_DIR` (default `%USERPROFILE%\mixlab-data`),
-  never in git. Plan on about 200 MB per song.
+- Processed tracks live under the processing root `MIXLAB_ROOT` (default `C:\mixlabdb`),
+  one folder per track, never in git. Plan on about 200 MB per track.
 
 ## Everyday commands
 
 ```powershell
 uv run mixlab doctor        # environment check
 uv run mixlab db migrate    # apply schema changes after pulling
-uv run pytest -q            # tests (schema tests need TEST_DATABASE_URL)
+uv run pytest -q            # tests (database tests need TEST_DATABASE_URL)
 ```
+
+## Building the library
+
+Keep source audio wherever it is. `add` gives each song its own folder under the
+processing root (`MIXLAB_ROOT`, default `C:\mixlabdb`; `--root` overrides it), copies the
+file there, separates stems, finds the beat grid, key, sections and lyrics, and cuts 1 to
+16 bar loops into Postgres. Adding the same audio twice is a no-op (content hash).
+
+```
+C:\mixlabdb\tracks\0001 Skrillex - Mumbai Power\
+  track.json      database id, content hash, source path, stem ids  (folder <-> DB link)
+  source.flac     untouched copy of the original
+  work.flac       44.1 kHz stereo working copy
+  stems\htdemucs\ vocals, drums, bass, other, plus sub, drums_low, drums_high
+  analysis.json   BPM, key, beats, bars, sections, lyrics, warnings
+  loops.csv       every 1-16 bar loop with start/end seconds and scores
+```
+
+`tracks.folder` in the database holds `tracks/0001 Skrillex - Mumbai Power`; every stored
+path is relative to the root, so the root can move.
+
+```powershell
+# time the pipeline on a 60 s excerpt first (no database, nothing stored)
+uv run mixlab bench "D:\music\some song.flac"
+
+# add songs; official acapellas are not separated, so mark them
+uv run mixlab add "D:\music\beats" --tags bass-heavy
+uv run mixlab add "D:\music\acapellas\verse.wav" --kind acapella --bpm 92 --tags conscious
+
+uv run mixlab tracks        # library overview: BPM, key, loops, warnings
+uv run mixlab show 3        # sections, top loops per stem, best partners
+uv run mixlab process       # (re)process anything pending; --force to redo
+```
+
+The first run downloads the Demucs (htdemucs), Beat This and Whisper weights. Stems take
+roughly 1 to 2 times the song length on an i9 CPU. Pass `--no-lyrics` to skip Whisper,
+`--model htdemucs_ft` for cleaner (4x slower) stems. `--offline` uses crude filter-based
+stems and librosa beats with no downloads; it is only for smoke tests.
+
+## Listening to the components (source explorer)
+
+```powershell
+uv run mixlab explore       # opens http://127.0.0.1:8765 in your browser
+```
+
+One page instead of a media player per stem. Pick a track on the left and every stem
+(plus the full mix) loads as a lane that plays in sync, with mute, solo and volume per
+lane. The derived lanes (`sub`, `drums_low`, `drums_high`) and the full mix start muted
+so the stems sum back to the song. Sections and bar numbers come from `analysis.json`;
+click a section to loop it, drag across the timeline to loop whole bars, and turn on
+**Click** to hear the detected beat grid over the audio. The loops table (from
+`loops.csv`) filters by stem and length and sorts by hook, energy or bleed; clicking a
+row loops those bars with that stem soloed. Keys: Space play, 1-9 solo lane, Shift+1-9
+mute, 0 unsolo, L loop, Esc clear, arrows jump a bar, C click, Ctrl+wheel zoom.
+
+It reads the track folders directly (no database needed), serves only on 127.0.0.1, and
+uses `--root` / `MIXLAB_ROOT` like every other command. `--port` and `--no-browser` are
+available. Use Chrome or Edge: they decode the FLAC stems.
+
+## Making a mix
+
+Mixing is separate from processing and only reads tracks that are already processed.
+It needs a style (a skill, or your own system prompt in its place) and a prompt.
+
+```powershell
+uv run mixlab tracks                       # find the ids
+uv run mixlab mix 1 2 --skill conscious-bass --prompt "verse from 2 over the drop of 1, long build, end on the hook"
+uv run mixlab mix 1 2 --system-file my-style.md --prompt-file brief.md --bars 96
+```
+
+The arranger is Claude Code running headless on your Claude plan (`claude` must be on
+PATH and signed in; no API key). Each run gets a folder under `<root>\mixes\`:
+`arrangement.json` (every clip with a one-line why), `mix.wav`, the exact prompts, and
+`report.json` with warnings and loudness. Edit `arrangement.json` and re-render with
+`uv run mixlab render "<root>\mixes\0001 ..."`.
+
+Useful flags: `--model opus|sonnet`, `--lufs -9`, `--dry-run` (write the prompts only,
+no Claude call), `--arranger rules` (a fixed, non-AI layout to test rendering).
+
+### Seeing a mix's arrangement
+
+`uv run mixlab explore`, then the **Mixes** tab. Each mix under `<root>\mixes\` opens with
+its rendered `mix.wav` as a playable lane and, below it, one row per source stem with every
+clip from `arrangement.json` drawn on the bar grid (fades as wedges, filters and source bars
+on the block, clips that could not be rendered dashed in red). Click a clip, in the timeline
+or the clips table, to loop it in the mix and read its `why`; **Source material** plays the
+original, unstretched bars that clip was cut from. The **Prompt** tab shows your prompt,
+the style's system prompt and the full request the arranger saw. After editing
+`arrangement.json` and running `mixlab render`, press &#x21bb; to reload.
 
 ## Repo layout
 
@@ -72,6 +161,9 @@ docs/context.md             goals, decisions, hardware, licences
 scripts/windows/            install, database setup, doctor
 skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
+src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
+src/mixlab/explorer/        `mixlab explore`: local server, stem player and mix arrangement view
+src/mixlab/mix/             arranger (claude -p / rules), validation, renderer
 tests/
 ```
 

@@ -26,6 +26,9 @@ editing later). The acceptance criterion is the audio.
 | 2026-12-20 | One Postgres library of tracks, stems, bar-aligned loops (1-16 bars) and features. A golden set of great mixes is reverse-engineered into arrangements and used for examples, rule priors, judge calibration and held-out evaluation. |
 | 2026-12-20 | Runs natively on Windows 10 (no Docker). CPU stem separation (Radeon RX 580 has no CUDA). Postgres-backed job queue instead of Redis/Valkey. librosa for key (essentia has no Windows Python wheels). pedalboard for time-stretch (bundles Rubber Band). |
 | 2026-12-20 | AI runs on Kurtis's Claude Pro plan: arranger tools exposed as a local MCP server, driven by Claude Code headless (`claude -p`) signed in with the plan. Personal use only; never offer claude.ai login to others. An optional API runner can come later. |
+| 2026-12-20 | Build order: ingest/analysis CLI, then arranger + renderer for a first test mashup, then the API and one app with two separate UXs (processing/library workspace, and a read-only player for finished mixes). |
+| 2026-12-20 | Analysis pipeline p1: Demucs htdemucs stems (+ filter-derived `sub`, `drums_low`, `drums_high`), Beat This grid, CQT chroma + Krumhansl key, phrase-aligned novelty sections, Whisper lyrics, loops as offsets into stems. Offline fallbacks (HPSS, librosa beats) exist for tests only. |
+| 2026-12-20 | Processing root `C:\mixlabdb` (`MIXLAB_ROOT`): one readable folder per processed track (`tracks/0001 Artist - Title`) holding source, stems and analysis files, linked to Postgres by `tracks.folder` and `track.json`. Processing (analyse and break down) is its own step before arranging. |
 
 ## Hardware (Kurtis's machine)
 

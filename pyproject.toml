@@ -20,10 +20,14 @@ separation = [
     "audio-separator[cpu]>=0.30",
     "demucs>=4.0.1",
 ]
-# Beats, key, features, lyrics. essentia is left out: no Windows wheels.
-analysis = [
+# Features, key, sections and the offline fallbacks. Light: no torch.
+features = [
     "librosa>=0.10.2",
     "scipy>=1.13",
+]
+# Beats and lyrics models on top of features. essentia is left out: no Windows wheels.
+analysis = [
+    "meta4-mixlab[features]",
     "faster-whisper>=1.0",
     "beat-this>=1.1",
 ]
@@ -56,3 +60,4 @@ target-version = "py311"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
