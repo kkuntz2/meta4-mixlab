@@ -6,9 +6,14 @@ Routes::
     GET /api/tracks               one summary per track folder
     GET /api/tracks/<folder>      manifest, analysis, loops and the playable audio files
     GET /audio/<folder>/<path>    an audio file inside a track folder (HTTP Range supported)
+    GET /api/mixes                one summary per mix folder (``<root>/mixes``)
+    GET /api/mixes/<folder>       arrangement.json, report.json and the prompts of one mix
+    GET /mixaudio/<folder>/<path> an audio file inside a mix folder (the rendered mix.wav)
 
-Audio is only served from inside ``<root>/tracks/<folder>`` and only with an audio
-extension, so the server cannot be used to read anything else on the machine.
+Audio is only served from inside ``<root>/tracks/<folder>`` or ``<root>/mixes/<folder>``
+and only with an audio extension, so the server cannot be used to read anything else on
+the machine. Everything the mix view shows comes from that mix's ``arrangement.json``
+(plus the rendered ``mix.wav`` and the run's report and prompts).
 """
 
 from __future__ import annotations
@@ -52,6 +57,8 @@ STEM_ORDER = [
     "drums_low",
     "drums_high",
 ]
+MIXES = "mixes"  # same folder name as mixlab.mix.MIXES (not imported: that pulls in the DB)
+MIX_TEXT_FILES = {"prompt": "prompt.md", "system_prompt": "system_prompt.md"}
 CHUNK = 256 * 1024
 _RANGE = re.compile(r"bytes=(\d*)-(\d*)$")
 
@@ -63,11 +70,11 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _folders(root: Path) -> list[Path]:
-    tracks = root / layout.TRACKS
-    if not tracks.is_dir():
+def _folders(root: Path, sub: str = layout.TRACKS) -> list[Path]:
+    base = root / sub
+    if not base.is_dir():
         return []
-    return sorted(p for p in tracks.iterdir() if p.is_dir() and not p.name.startswith("."))
+    return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith("."))
 
 
 def _label_from_folder(name: str) -> tuple[int | None, str | None, str]:
@@ -169,19 +176,81 @@ def track_detail(root: Path, folder_name: str) -> dict[str, Any] | None:
     }
 
 
-def _track_folder(root: Path, name: str) -> Path | None:
+def _child_folder(root: Path, sub: str, name: str) -> Path | None:
     if not name or name in (".", "..") or "/" in name or "\\" in name:
         return None
-    base = (root / layout.TRACKS).resolve()
+    base = (root / sub).resolve()
     folder = (base / name).resolve()
     if folder.parent != base or not folder.is_dir():
         return None
     return folder
 
 
-def resolve_audio(root: Path, folder_name: str, rel_path: str) -> Path | None:
-    """Map a URL path to an audio file inside one track folder, or None."""
-    folder = _track_folder(root, folder_name)
+def _track_folder(root: Path, name: str) -> Path | None:
+    return _child_folder(root, layout.TRACKS, name)
+
+
+def _read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _mix_summary(folder: Path) -> dict[str, Any]:
+    doc = _read_json(folder / "arrangement.json") or {}
+    report = _read_json(folder / "report.json") or {}
+    run_id, _, title = _label_from_folder(folder.name)
+    clips = doc.get("clips") or []
+    sections = doc.get("sections") or []
+    n_bars = max(
+        [c.get("start_bar", 0) + c.get("bars", 0) for c in clips]
+        + [s.get("start_bar", 0) + s.get("bars", 0) for s in sections]
+        + [0]
+    )
+    validation = doc.get("validation") or {}
+    return {
+        "folder": folder.name,
+        "run_id": report.get("run_id", run_id),
+        "title": doc.get("title") or title,
+        "created_at": doc.get("created_at"),
+        "prompt": doc.get("prompt"),
+        "skill": doc.get("skill"),
+        "arranger": doc.get("arranger"),
+        "model": doc.get("model"),
+        "bpm": (doc.get("transport") or {}).get("bpm"),
+        "sources": [s.get("title") for s in doc.get("sources") or []],
+        "n_clips": len(clips),
+        "n_bars": n_bars or None,
+        "has_arrangement": bool(doc),
+        "has_audio": (folder / "mix.wav").is_file(),
+        "n_errors": len(validation.get("errors") or []),
+        "n_warnings": len(report.get("warnings") or validation.get("warnings") or []),
+    }
+
+
+def mix_summaries(root: Path) -> list[dict[str, Any]]:
+    return [_mix_summary(f) for f in _folders(root, MIXES)]
+
+
+def mix_detail(root: Path, folder_name: str) -> dict[str, Any] | None:
+    folder = _child_folder(root, MIXES, folder_name)
+    if folder is None:
+        return None
+    return {
+        "summary": _mix_summary(folder),
+        "arrangement": _read_json(folder / "arrangement.json"),
+        "report": _read_json(folder / "report.json"),
+        **{k: _read_text(folder / name) for k, name in MIX_TEXT_FILES.items()},
+        "audio": {"mix": "mix.wav" if (folder / "mix.wav").is_file() else None},
+    }
+
+
+def resolve_audio(
+    root: Path, folder_name: str, rel_path: str, sub: str = layout.TRACKS
+) -> Path | None:
+    """Map a URL path to an audio file inside one track (or mix) folder, or None."""
+    folder = _child_folder(root, sub, folder_name)
     if folder is None or not rel_path:
         return None
     path = (folder / rel_path).resolve()
@@ -233,6 +302,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(detail) if detail else self._not_found()
             if parts[0] == "audio" and len(parts) >= 3:
                 path = resolve_audio(self.root, parts[1], "/".join(parts[2:]))
+                return self._file(path) if path else self._not_found()
+            if parts[:2] == ["api", "mixes"] and len(parts) == 2:
+                return self._json(mix_summaries(self.root))
+            if parts[:2] == ["api", "mixes"] and len(parts) == 3:
+                detail = mix_detail(self.root, parts[2])
+                return self._json(detail) if detail else self._not_found()
+            if parts[0] == "mixaudio" and len(parts) >= 3:
+                path = resolve_audio(self.root, parts[1], "/".join(parts[2:]), MIXES)
                 return self._file(path) if path else self._not_found()
             return self._not_found()
         except (BrokenPipeError, ConnectionResetError):
@@ -287,8 +364,8 @@ def make_server(root: Path, host: str = "127.0.0.1", port: int = 8765) -> Thread
 def serve(root: Path, port: int = 8765, open_browser: bool = True) -> None:
     server = make_server(root, port=port)
     url = f"http://127.0.0.1:{server.server_address[1]}/"
-    n = len(_folders(root))
-    print(f"mixlab explorer: {n} track folder(s) under {root / layout.TRACKS}")
+    n, m = len(_folders(root)), len(_folders(root, MIXES))
+    print(f"mixlab explorer: {n} track folder(s) and {m} mix(es) under {root}")
     print(f"Open {url}  (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()

@@ -142,6 +142,17 @@ PATH and signed in; no API key). Each run gets a folder under `<root>\mixes\`:
 Useful flags: `--model opus|sonnet`, `--lufs -9`, `--dry-run` (write the prompts only,
 no Claude call), `--arranger rules` (a fixed, non-AI layout to test rendering).
 
+### Seeing a mix's arrangement
+
+`uv run mixlab explore`, then the **Mixes** tab. Each mix under `<root>\mixes\` opens with
+its rendered `mix.wav` as a playable lane and, below it, one row per source stem with every
+clip from `arrangement.json` drawn on the bar grid (fades as wedges, filters and source bars
+on the block, clips that could not be rendered dashed in red). Click a clip, in the timeline
+or the clips table, to loop it in the mix and read its `why`; **Source material** plays the
+original, unstretched bars that clip was cut from. The **Prompt** tab shows your prompt,
+the style's system prompt and the full request the arranger saw. After editing
+`arrangement.json` and running `mixlab render`, press &#x21bb; to reload.
+
 ## Repo layout
 
 ```
@@ -151,7 +162,7 @@ scripts/windows/            install, database setup, doctor
 skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
 src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
-src/mixlab/explorer/        `mixlab explore`: local server + one-page stem player
+src/mixlab/explorer/        `mixlab explore`: local server, stem player and mix arrangement view
 src/mixlab/mix/             arranger (claude -p / rules), validation, renderer
 tests/
 ```

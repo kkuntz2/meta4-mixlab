@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mixlab source explorer</title>
+<title>mixlab explorer</title>
 <style>
   :root {
     --bg: #0e1014; --panel: #161920; --panel2: #1c2029; --line: #272c38; --text: #e6e9f0;
@@ -102,18 +102,43 @@
   .tabs button { border-radius: 4px 4px 0 0; }
   .help { color: var(--dim); font-size: 11px; }
   kbd { font: 11px Consolas, monospace; background: #262b36; padding: 0 4px; border-radius: 3px; }
+  #modetabs { display: flex; gap: 4px; margin-bottom: 8px; }
+  #modetabs button { flex: 1; }
+  .arr { height: 28px; }
+  .arr .h { flex-direction: row; align-items: center; gap: 6px; font-size: 12px; }
+  .arr .h i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+  .arr .h .src { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .arr .cv canvas { cursor: pointer; }
+  .arrhead { height: 20px; }
+  .arrhead .h { color: var(--dim); font-size: 11px; flex-direction: row; align-items: center; }
+  .arrhead .cv { background: var(--panel); color: var(--dim); font-size: 11px; padding: 2px 8px; }
+  #clips { min-height: 0; display: none; flex-direction: column; }
+  td.why { white-space: normal; color: #cfe3ff; min-width: 220px; }
+  tbody tr.now td:first-child { box-shadow: inset 3px 0 #fff; }
+  pre.txt { white-space: pre-wrap; word-break: break-word; font: 12px/1.45 Consolas, monospace;
+    background: var(--panel); border: 1px solid var(--line); padding: 8px; border-radius: 4px; }
+  .clipbox { border: 1px solid var(--line); background: var(--panel); border-radius: 4px;
+    padding: 8px; margin-bottom: 10px; }
+  .clipbox .why { color: #cfe3ff; margin: 4px 0 8px; }
+  .srcpill { display: inline-block; min-width: 18px; text-align: center; border-radius: 3px;
+    font-weight: 700; color: #111; padding: 0 4px; }
 </style>
 </head>
 <body>
 <div id="app">
   <aside id="side">
     <header>
-      <h1>mixlab <span>source explorer</span></h1>
+      <h1>mixlab <span>explorer</span></h1>
+      <div id="modetabs">
+        <button id="modetracks" class="on" title="Processed source tracks">Tracks</button>
+        <button id="modemixes" title="Mixes made with `mixlab mix`">Mixes</button>
+      </div>
       <input id="q" placeholder="Search artist, title, key, tag..." autocomplete="off">
       <div id="sideopts">
         Sort
         <select id="sort">
           <option value="id">#</option>
+          <option value="newest" hidden>newest</option>
           <option value="artist">artist</option>
           <option value="bpm">BPM</option>
           <option value="camelot">key (Camelot)</option>
@@ -127,9 +152,10 @@
 
   <main id="main">
     <div id="empty">
-      <p>Pick a track on the left.</p>
+      <p id="emptymsg">Pick a track on the left.</p>
       <p class="help">Tracks come from the folders under the processing root. Process some with
-        <code>uv run mixlab add &lt;files&gt;</code>, then press &#x21bb;.</p>
+        <code>uv run mixlab add &lt;files&gt;</code>, then press &#x21bb;. Mixes made with
+        <code>uv run mixlab mix</code> are under the <b>Mixes</b> tab.</p>
     </div>
 
     <section id="track">
@@ -160,6 +186,7 @@
         <div class="row secs"><div class="h">Sections</div><div class="cv"><canvas id="csecs"></canvas></div></div>
         <div class="row ruler"><div class="h">Bars</div><div class="cv"><canvas id="cruler"></canvas></div></div>
         <div id="lanes"></div>
+        <div id="arrrows"></div>
         <canvas id="overlay"></canvas>
       </div>
 
@@ -188,6 +215,21 @@
               <thead><tr><th>stem</th><th>bars</th><th>len</th><th>section</th><th>energy</th>
                 <th>hook</th><th>vocal</th><th>bleed</th><th>lyric</th></tr></thead>
               <tbody id="ltbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="clips">
+          <div class="ph">
+            <b>Clips</b>
+            <select id="csrc"><option value="">all sources</option></select>
+            <select id="cstem"><option value="">all stems</option></select>
+            <span id="ccount" class="help"></span>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>bars</th><th>len</th><th>source</th><th>stem</th><th>source bars</th>
+                <th>gain</th><th>fades</th><th>filter</th><th>why</th></tr></thead>
+              <tbody id="ctbody"></tbody>
             </table>
           </div>
         </div>
@@ -229,6 +271,13 @@ let view = { start: 0, dur: 1 };
 let duration = 1;
 let clickOn = false, schedUntil = 0, schedTimer = null;
 let infoTab = "info";
+let mode = "tracks";      // sidebar list: tracks | mixes
+let mixes = [];
+let arrRows = [];         // mix view: one row per source/stem {key, src, stem, clips, canvas}
+let selClip = null;       // mix view: the clip picked in the timeline or the table
+let audition = null;      // {src: AudioBufferSourceNode} while a clip's source material plays
+const srcBuffers = new Map();
+const SRC_COLORS = ["#ff8a5c", "#5fd3ff", "#b6f25c", "#d59bff", "#ffd75c", "#5cffc8"];
 
 function status(msg) {
   const s = $("status");
@@ -268,6 +317,7 @@ function camelotKey(c) {
   return m ? +m[1] * 2 + (m[2] === "B" ? 1 : 0) : 999;
 }
 function renderList() {
+  if (mode === "mixes") return renderMixList();
   const q = $("q").value.trim().toLowerCase();
   const sort = $("sort").value;
   let rows = tracks.filter((t) => {
@@ -296,7 +346,7 @@ function renderList() {
     if (t.warnings && t.warnings.length)
       meta.append(el("span", { class: "chip warn", title: t.warnings.join("\n") }, `${t.warnings.length} warn`));
     const label = t.artist ? `${t.artist} - ${t.title}` : t.title;
-    const item = el("div", { class: "trk" + (cur && cur.summary.folder === t.folder ? " sel" : ""),
+    const item = el("div", { class: "trk" + (cur?.kind === "track" && cur.summary.folder === t.folder ? " sel" : ""),
       onclick: () => { location.hash = "#/" + encodeURIComponent(t.folder); } },
       el("div", { class: "t", title: t.folder },
         t.track_id != null ? `${String(t.track_id).padStart(4, "0")}  ` : "", label),
@@ -315,8 +365,8 @@ function ensureCtx() {
   }
   return ctx;
 }
-function audioUrl(folder, rel) {
-  return `/audio/${encodeURIComponent(folder)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
+function audioUrl(folder, rel, base = "/audio") {
+  return `${base}/${encodeURIComponent(folder)}/${rel.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 async function openTrack(folder) {
@@ -331,7 +381,8 @@ async function openTrack(folder) {
     return;
   }
   if (gen !== loadGen) return;
-  cur = detail;
+  cur = { kind: "track", ...detail };
+  setKindUI();
   sel = null; loopOn = false; $("loop").classList.remove("on");
   $("empty").style.display = "none";
   $("track").style.display = "flex";
@@ -360,7 +411,8 @@ async function loadLanes(gen) {
   lanes = specs.map((s) => {
     const gain = ctx.createGain();
     gain.connect(master);
-    return { ...s, url: audioUrl(d.summary.folder, s.file), color: COLORS[s.name] || "#a0a8b8",
+    const base = d.kind === "mix" ? "/mixaudio" : "/audio";
+    return { ...s, url: audioUrl(d.summary.folder, s.file, base), color: COLORS[s.name] || "#a0a8b8",
       buffer: null, peaks: null, gain, muted: DEFAULT_MUTED.has(s.name) && specs.length > 1,
       solo: false, vol: 1, loaded: 0 };
   });
@@ -417,6 +469,7 @@ function computePeaks(buffer) {
 }
 
 function renderHeader() {
+  if (cur.kind === "mix") return renderMixHeader();
   const s = cur.summary, a = cur.analysis || {};
   $("ttitle").textContent = s.artist ? `${s.artist} - ${s.title}` : s.title;
   const f = $("tfacts");
@@ -573,7 +626,7 @@ function drawSections() {
     if (t0s == null) continue;
     const x0 = xOf(t0s, w), x1 = xOf(t1s, w);
     if (x1 < 0 || x0 > w) continue;
-    g.fillStyle = SECTION_COLORS[s.label] || "#4b5a8a";
+    g.fillStyle = sectionColor(s.label);
     g.fillRect(x0 + 1, 2 * dpr, Math.max(1, x1 - x0 - 2), h - 4 * dpr);
     const label = `${s.group || ""} ${s.label}`.trim();
     if (x1 - x0 > 30 * dpr) {
@@ -582,6 +635,12 @@ function drawSections() {
       g.restore();
     }
   }
+}
+function sectionColor(label) {
+  const l = String(label || "").toLowerCase();
+  if (SECTION_COLORS[l]) return SECTION_COLORS[l];
+  const k = Object.keys(SECTION_COLORS).find((k) => l.includes(k));
+  return k ? SECTION_COLORS[k] : "#4b5a8a";
 }
 function drawOverlay() {
   const c = $("overlay");
@@ -602,6 +661,7 @@ function drawAll() {
   if (!cur) return;
   drawSections(); drawRuler();
   for (const l of lanes) drawLane(l);
+  for (const r of arrRows) drawArrRow(r);
   drawOverlay();
 }
 function layout() { drawAll(); }
@@ -619,6 +679,7 @@ function wrap(p) {
   return p;
 }
 function play() {
+  stopAudition();
   ensureCtx();
   if (ctx.state === "suspended") ctx.resume();
   if (!lanes.some((l) => l.buffer)) return;
@@ -757,6 +818,7 @@ function attachPointer(canvas) {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       if (dragging && sel && sel[1] - sel[0] > 0.05) setSel(sel[0], sel[1], true);
+      else if (canvas.onTimeClick) canvas.onTimeClick(start);
       else if (canvas.id === "csecs") clickSection(start);
       else seek(start);
       drawOverlay();
@@ -858,6 +920,7 @@ function renderInfo() {
   $("tabinfo").classList.toggle("on", infoTab === "info");
   $("tablyr").classList.toggle("on", infoTab === "lyrics");
   if (!cur) return;
+  if (cur.kind === "mix") return renderMixInfo(box);
   const a = cur.analysis || {}, m = cur.manifest || {}, s = cur.summary;
   if (infoTab === "lyrics") {
     const lines = a.lyrics || [];
@@ -943,15 +1006,437 @@ function frame() {
     clock.replaceChildren(fmtTime(p) + " ",
       el("small", {}, ba ? `bar ${ba.bar + 1}.${ba.beat}` : bars().length ? "pickup" : ""));
     updateLyric(p);
+    if (cur.kind === "mix") markPlayingClips(p);
     drawOverlay();
   }
   requestAnimationFrame(frame);
 }
 
+
+/* ---------------- mixes: list ---------------- */
+async function loadMixes() {
+  mixes = await getJSON("/api/mixes");
+  if (mode === "mixes") renderList();
+}
+function setMode(m) {
+  if (mode === m) return;
+  mode = m;
+  $("modetracks").classList.toggle("on", m === "tracks");
+  $("modemixes").classList.toggle("on", m === "mixes");
+  $("q").placeholder = m === "mixes" ? "Search title, prompt, skill, source..." : "Search artist, title, key, tag...";
+  for (const o of $("sort").options) o.hidden = m === "mixes" ? !["newest", "id", "bpm"].includes(o.value) : o.value === "newest";
+  $("sort").value = m === "mixes" ? "newest" : "id";
+  renderList();
+}
+function renderMixList() {
+  const q = $("q").value.trim().toLowerCase();
+  const sort = $("sort").value;
+  const rows = mixes.filter((x) => {
+    if (!q) return true;
+    const hay = [x.run_id, x.title, x.prompt, x.skill, x.arranger, x.model, ...(x.sources || [])].join(" ").toLowerCase();
+    return q.split(/\s+/).every((w) => hay.includes(w));
+  });
+  const by = {
+    newest: (a, b) => (b.run_id ?? 0) - (a.run_id ?? 0),
+    id: (a, b) => (a.run_id ?? 1e9) - (b.run_id ?? 1e9),
+    bpm: (a, b) => (a.bpm ?? 1e9) - (b.bpm ?? 1e9),
+  }[sort] || ((a, b) => (b.run_id ?? 0) - (a.run_id ?? 0));
+  rows.sort(by);
+  $("count").textContent = `${rows.length}/${mixes.length}`;
+  const list = $("list");
+  list.replaceChildren();
+  if (!mixes.length) list.append(el("p", { class: "help", style: "padding:10px" },
+    "No mixes yet. Make one with ", el("code", {}, "uv run mixlab mix 1 2 --skill conscious-bass --prompt \"...\""), "."));
+  for (const x of rows) {
+    const meta = el("div", { class: "m" });
+    if (x.bpm) meta.append(el("span", { class: "chip" }, `${(+x.bpm).toFixed(1)} BPM`));
+    if (x.n_bars) meta.append(el("span", { class: "chip" }, `${x.n_bars} bars`));
+    meta.append(el("span", { class: "chip" }, `${x.n_clips} clips`));
+    if (x.skill) meta.append(el("span", { class: "chip" }, x.skill));
+    if (!x.has_arrangement) meta.append(el("span", { class: "chip warn" }, "no arrangement.json"));
+    else if (!x.has_audio) meta.append(el("span", { class: "chip warn" }, "not rendered"));
+    if (x.n_errors) meta.append(el("span", { class: "chip warn" }, `${x.n_errors} err`));
+    if (x.n_warnings) meta.append(el("span", { class: "chip warn" }, `${x.n_warnings} warn`));
+    const item = el("div", { class: "trk" + (cur?.kind === "mix" && cur.summary.folder === x.folder ? " sel" : ""),
+      title: x.prompt || "", onclick: () => { location.hash = "#/mix/" + encodeURIComponent(x.folder); } },
+      el("div", { class: "t", title: x.folder }, x.run_id != null ? `${String(x.run_id).padStart(4, "0")}  ` : "", x.title),
+      meta);
+    list.append(item);
+  }
+}
+
+/* ---------------- mixes: opening one ---------------- */
+// Everything below comes from the mix's arrangement.json; the only audio is its mix.wav.
+function mixModel(detail) {
+  const a = detail.arrangement || {};
+  const bpm = +(a.transport?.bpm) || 120;
+  const bpb = a.transport?.beats_per_bar || 4;
+  const barSec = (bpb * 60) / bpm;
+  const clips = (a.clips || []).map((c, i) => ({ id: c.id || `c${i + 1}`, ...c }));
+  const secs = a.sections || [];
+  const nBars = Math.max(0, ...clips.map((c) => c.start_bar + c.bars), ...secs.map((s) => s.start_bar + s.bars));
+  const barsSec = Array.from({ length: nBars + 1 }, (_, i) => i * barSec);
+  const beats = Array.from({ length: nBars * bpb }, (_, i) => (i * barSec) / bpb);
+  const sources = a.sources || [];
+  const srcIdx = new Map(sources.map((s, i) => [s.ref, i]));
+  for (const c of clips) {
+    const src = sources[srcIdx.get(c.source)];
+    c.invalid = !src ? `unknown source ${c.source}` : !(src.stems || {})[c.stem] ? `${c.source} has no ${c.stem} stem` : null;
+  }
+  return {
+    kind: "mix",
+    summary: detail.summary,
+    detail,
+    doc: a,
+    clips,
+    sources,
+    srcIdx,
+    barSec,
+    analysis: {
+      bpm, beats_per_bar: bpb, n_bars: nBars, bars_sec: barsSec, beats, downbeats: barsSec,
+      sections: secs.map((s) => ({ label: s.name, start_bar: s.start_bar, end_bar: s.start_bar + s.bars, energy: s.energy })),
+    },
+    loops: [],
+    audio: { mix: detail.audio.mix, models: {} },
+  };
+}
+async function openMix(folder) {
+  const gen = ++loadGen;
+  stop(true);
+  stopAudition();
+  status("Loading mix...");
+  let detail;
+  try {
+    detail = await getJSON(`/api/mixes/${encodeURIComponent(folder)}`);
+  } catch (e) {
+    status(`Could not open ${folder}: ${e.message}`);
+    return;
+  }
+  if (gen !== loadGen) return;
+  if (!detail.arrangement) {
+    status(`${folder} has no arrangement.json (dry run or failed run?)`);
+  }
+  cur = mixModel(detail);
+  selClip = null;
+  setKindUI();
+  sel = null; loopOn = false; $("loop").classList.remove("on");
+  $("empty").style.display = "none";
+  $("track").style.display = "flex";
+  $("modelbox").style.display = "none";
+  $("model").replaceChildren();
+  renderHeader();
+  renderList();
+  duration = Math.max(1, cur.analysis.n_bars * cur.barSec + 2);
+  view = { start: 0, dur: duration };
+  buildArrRows();
+  renderClips();
+  renderInfo();
+  if (detail.audio.mix) await loadLanes(gen);
+  else { for (const l of lanes) l.gain.disconnect(); lanes = []; buildLaneRows(); drawAll(); status("mix.wav is missing: showing the arrangement only. Run `mixlab render` on this folder."); }
+}
+function setKindUI() {
+  const mix = cur?.kind === "mix";
+  $("loops").style.display = mix ? "none" : "flex";
+  $("clips").style.display = mix ? "flex" : "none";
+  $("tablyr").textContent = mix ? "Prompt" : "Lyrics";
+  $("lyricnow").textContent = "";
+  if (!mix) { arrRows = []; $("arrrows").replaceChildren(); }
+}
+function renderMixHeader() {
+  const s = cur.summary, a = cur.doc;
+  $("ttitle").textContent = a.title || s.title;
+  const f = $("tfacts");
+  f.replaceChildren();
+  const fact = (label, val) => { if (val != null && val !== "") f.append(label, " ", el("b", {}, val), "   "); };
+  fact("Mix", s.run_id);
+  fact("BPM", cur.analysis.bpm.toFixed(2));
+  fact("Bars", cur.analysis.n_bars);
+  fact("Length", fmtTime(cur.analysis.n_bars * cur.barSec));
+  fact("Clips", cur.clips.length);
+  fact("Arranger", [a.arranger, a.model].filter(Boolean).join(" / "));
+  fact("Style", a.skill || (a.system_override ? "own system prompt" : null));
+}
+
+/* ---------------- mixes: arrangement rows ---------------- */
+function stemRank(stem) {
+  const i = Object.keys(COLORS).indexOf(stem);
+  return i < 0 ? 99 : i;
+}
+function srcColor(ref) { return SRC_COLORS[(cur.srcIdx.get(ref) ?? 5) % SRC_COLORS.length]; }
+function buildArrRows() {
+  const groups = new Map();
+  for (const c of cur.clips) {
+    const key = `${c.source}/${c.stem}`;
+    if (!groups.has(key)) groups.set(key, { key, src: c.source, stem: c.stem, clips: [] });
+    groups.get(key).clips.push(c);
+  }
+  arrRows = [...groups.values()].sort((a, b) =>
+    (cur.srcIdx.get(a.src) ?? 99) - (cur.srcIdx.get(b.src) ?? 99) || stemRank(a.stem) - stemRank(b.stem) || a.stem.localeCompare(b.stem));
+  const box = $("arrrows");
+  box.replaceChildren(el("div", { class: "row arrhead" }, el("div", { class: "h" }, "Arrangement"),
+    el("div", { class: "cv" }, "One row per source stem. Click a clip to loop it and see why it is there.")));
+  for (const r of arrRows) {
+    const src = cur.sources[cur.srcIdx.get(r.src)];
+    const canvas = el("canvas");
+    canvas.onTimeClick = (t) => {
+      const bar = t / cur.barSec;
+      const c = r.clips.find((c) => c.start_bar <= bar && bar < c.start_bar + c.bars);
+      if (c) selectClip(c); else seek(t);
+    };
+    attachPointer(canvas);
+    r.canvas = canvas;
+    box.append(el("div", { class: "row arr" },
+      el("div", { class: "h", title: src ? `${src.artist || ""} - ${src.title}` : r.src },
+        el("span", { class: "srcpill", style: `background:${srcColor(r.src)}` }, r.src),
+        el("i", { style: `background:${COLORS[r.stem] || "#a0a8b8"}` }), el("b", {}, r.stem),
+        el("span", { class: "src" }, src ? src.title : "(unknown source)")),
+      el("div", { class: "cv" }, canvas)));
+  }
+}
+function drawArrRow(r) {
+  if (!r.canvas) return;
+  const { g, w, h, dpr } = sizeCanvas(r.canvas);
+  g.fillStyle = "#12151b"; g.fillRect(0, 0, w, h);
+  const b = bars(), step = barStep(w);
+  g.fillStyle = "#1f2430";
+  for (let i = 0; i < b.length; i += step) { const x = Math.round(xOf(b[i], w)); if (x >= 0 && x < w) g.fillRect(x, 0, 1, h); }
+  const bpb = cur.analysis.beats_per_bar, beatSec = cur.barSec / bpb;
+  g.font = `${10 * dpr}px Consolas, monospace`;
+  g.textBaseline = "middle";
+  for (const c of r.clips) {
+    const t0 = c.start_bar * cur.barSec, t1 = (c.start_bar + c.bars) * cur.barSec;
+    const x0 = xOf(t0, w), x1 = xOf(t1, w);
+    if (x1 < 0 || x0 > w) continue;
+    const y0 = 3 * dpr, ch = h - 6 * dpr, cw = Math.max(1, x1 - x0 - 1);
+    const color = COLORS[c.stem] || "#a0a8b8";
+    const gain = Math.max(0.25, Math.min(1, 10 ** ((c.gain_db || 0) / 20)));
+    g.globalAlpha = c.invalid ? 0.25 : 0.35 + 0.5 * gain;
+    g.fillStyle = color;
+    g.fillRect(x0, y0, cw, ch);
+    g.globalAlpha = 1;
+    // fades as dark wedges
+    g.fillStyle = "rgba(0,0,0,0.45)";
+    const fin = (c.fade_in_beats || 0) * beatSec, fout = (c.fade_out_beats || 0) * beatSec;
+    if (fin > 0) { const xf = xOf(t0 + fin, w); g.beginPath(); g.moveTo(x0, y0); g.lineTo(xf, y0); g.lineTo(x0, y0 + ch); g.fill(); }
+    if (fout > 0) { const xf = xOf(t1 - fout, w); g.beginPath(); g.moveTo(x0 + cw, y0); g.lineTo(xf, y0); g.lineTo(x0 + cw, y0 + ch); g.fill(); }
+    if (c.invalid) {
+      g.strokeStyle = "#ff5c5c"; g.lineWidth = dpr; g.setLineDash([4 * dpr, 3 * dpr]);
+      g.strokeRect(x0 + 0.5, y0 + 0.5, cw - 1, ch - 1); g.setLineDash([]);
+    }
+    if (selClip === c) { g.strokeStyle = "#fff"; g.lineWidth = 2 * dpr; g.strokeRect(x0 + dpr, y0 + dpr, cw - 2 * dpr, ch - 2 * dpr); }
+    if (cw > 34 * dpr) {
+      const rate = c.src_bars_per_bar || 1;
+      const span = Math.round(c.bars * rate);
+      let label = `${c.src_bar + 1}${span > 1 ? `-${c.src_bar + span}` : ""}${rate !== 1 ? ` x${rate}` : ""}`;
+      if (c.lpf_hz) label += ` lpf${Math.round(c.lpf_hz)}`;
+      if (c.hpf_hz) label += ` hpf${Math.round(c.hpf_hz)}`;
+      g.save(); g.beginPath(); g.rect(x0, 0, cw, h); g.clip();
+      g.fillStyle = "#0b0d11"; g.fillText(label, Math.max(x0, 0) + 4 * dpr, h / 2);
+      g.restore();
+    }
+  }
+}
+function clipRange(c) { return [c.start_bar * cur.barSec, (c.start_bar + c.bars) * cur.barSec]; }
+function selectClip(c, { scroll = true } = {}) {
+  selClip = c;
+  const [a, z] = clipRange(c);
+  if (a < view.start || z > view.start + view.dur) {
+    view.start = Math.max(0, Math.min(duration - view.dur, a - view.dur * 0.1));
+  }
+  setSel(a, z, true);
+  seek(a);
+  if (!playing && lanes.some((l) => l.buffer)) play();
+  drawAll();
+  for (const tr of $("ctbody").children) {
+    const on = tr.dataset.id === c.id;
+    tr.classList.toggle("act", on);
+    if (on && scroll) tr.scrollIntoView({ block: "nearest" });
+  }
+  infoTab = "info";
+  renderInfo();
+}
+
+/* ---------------- mixes: clips table ---------------- */
+function renderClips() {
+  if (cur?.kind !== "mix") return;
+  const fillSel = (id, values, all) => {
+    const s = $(id), keep = s.value;
+    s.replaceChildren(el("option", { value: "" }, all), ...values.map((v) => el("option", { value: v }, v)));
+    s.value = values.includes(keep) ? keep : "";
+  };
+  fillSel("csrc", cur.sources.map((s) => s.ref), "all sources");
+  fillSel("cstem", [...new Set(cur.clips.map((c) => c.stem))].sort((a, b) => stemRank(a) - stemRank(b)), "all stems");
+  const fs = $("csrc").value, ft = $("cstem").value;
+  const rows = cur.clips.filter((c) => (!fs || c.source === fs) && (!ft || c.stem === ft))
+    .sort((a, b) => a.start_bar - b.start_bar || (cur.srcIdx.get(a.source) ?? 99) - (cur.srcIdx.get(b.source) ?? 99) || stemRank(a.stem) - stemRank(b.stem));
+  $("ccount").textContent = `${rows.length} of ${cur.clips.length}`;
+  const body = $("ctbody");
+  body.replaceChildren();
+  for (const c of rows) {
+    const rate = c.src_bars_per_bar || 1, span = Math.round(c.bars * rate);
+    const filt = [c.hpf_hz ? `hpf ${Math.round(c.hpf_hz)}` : "", c.lpf_hz ? `lpf ${Math.round(c.lpf_hz)}` : ""].filter(Boolean).join(" ");
+    const fades = (c.fade_in_beats || c.fade_out_beats) ? `${c.fade_in_beats || 0} / ${c.fade_out_beats || 0}` : "";
+    const tr = el("tr", { "data-id": c.id, title: c.invalid ? `Not rendered: ${c.invalid}` : "Click: loop this clip in the mix" },
+      el("td", { class: "num" }, c.bars > 1 ? `${c.start_bar + 1}-${c.start_bar + c.bars}` : `${c.start_bar + 1}`),
+      el("td", { class: "num" }, c.bars),
+      el("td", {}, el("span", { class: "srcpill", style: `background:${srcColor(c.source)}` }, c.source)),
+      el("td", {}, el("i", { style: `display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:${COLORS[c.stem] || "#aaa"}` }), c.stem),
+      el("td", { class: "num" }, `${c.src_bar + 1}${span > 1 ? `-${c.src_bar + span}` : ""}${rate !== 1 ? ` (x${rate})` : ""}`),
+      el("td", { class: "num" }, c.gain_db ? `${c.gain_db > 0 ? "+" : ""}${c.gain_db} dB` : ""),
+      el("td", { class: "num" }, fades),
+      el("td", {}, filt),
+      el("td", { class: "why", style: c.invalid ? "color:#ff9a9a" : "" }, c.invalid ? `[not rendered: ${c.invalid}] ${c.why || ""}` : c.why || ""));
+    if (selClip === c) tr.classList.add("act");
+    tr.addEventListener("click", () => selectClip(c, { scroll: false }));
+    body.append(tr);
+  }
+}
+let lastPlayingKey = "";
+function markPlayingClips(p) {
+  const bar = p / cur.barSec;
+  const ids = cur.clips.filter((c) => c.start_bar <= bar && bar < c.start_bar + c.bars).map((c) => c.id);
+  const key = ids.join(",");
+  if (key === lastPlayingKey) return;
+  lastPlayingKey = key;
+  const set = new Set(ids);
+  for (const tr of $("ctbody").children) tr.classList.toggle("now", set.has(tr.dataset.id));
+}
+
+/* ---------------- mixes: info and prompt ---------------- */
+function renderMixInfo(box) {
+  const d = cur.detail, a = cur.doc, s = cur.summary;
+  if (infoTab === "lyrics") {   // the "Prompt" tab in mix view
+    box.append(el("b", {}, "Your prompt"), el("pre", { class: "txt" }, a.prompt || s.prompt || "(none)"));
+    if (d.system_prompt) box.append(el("b", {}, "System prompt (style)"), el("pre", { class: "txt" }, d.system_prompt));
+    if (d.prompt) box.append(el("b", {}, "Full request with track data"), el("pre", { class: "txt" }, d.prompt));
+    return;
+  }
+  if (selClip) box.append(clipBox(selClip));
+  const dl = el("dl");
+  const row = (k, v) => { if (v != null && v !== "") dl.append(el("dt", {}, k), el("dd", {}, v)); };
+  row("Folder", s.folder);
+  row("Mix", s.run_id);
+  row("Created", a.created_at);
+  row("Prompt", a.prompt);
+  row("Style", a.skill || (a.system_override ? "own system prompt" : null));
+  row("Arranger", [a.arranger, a.model].filter(Boolean).join(" / "));
+  row("BPM", cur.analysis.bpm);
+  row("Bars", `${cur.analysis.n_bars} x ${cur.analysis.beats_per_bar} beats`);
+  const m = a.master || {};
+  row("Master", m.target_lufs != null ? `${m.target_lufs} LUFS, ceiling ${m.ceiling_db} dB, mono below ${m.mono_below_hz} Hz` : null);
+  const r = d.report || {};
+  if (r.render) row("Rendered", `${r.render.seconds}s, ${r.render.clips} clips, ${r.render.output_lufs} LUFS`);
+  if (r.timings) row("Took", `arrange ${r.timings.arrange_sec}s, render ${r.timings.render_sec}s`);
+  box.append(dl);
+  box.append(el("b", {}, "Sources"));
+  const st = el("table", { style: "margin:4px 0 10px" });
+  const sb = el("tbody");
+  for (const src of cur.sources) {
+    sb.append(el("tr", { title: src.stem_model ? `stems: ${src.stem_model}` : "" },
+      el("td", {}, el("span", { class: "srcpill", style: `background:${srcColor(src.ref)}` }, src.ref)),
+      el("td", { style: "white-space:normal" }, `${src.artist ? src.artist + " - " : ""}${src.title}`),
+      el("td", { class: "num" }, src.bpm),
+      el("td", {}, `${src.key || ""} ${src.camelot ? "(" + src.camelot + ")" : ""}`),
+      el("td", { class: "num" }, src.transpose ? `${src.transpose > 0 ? "+" : ""}${src.transpose} st` : "")));
+  }
+  st.append(sb);
+  box.append(st);
+  if (a.notes) box.append(el("b", {}, "Arranger notes"), el("p", { style: "margin:4px 0 10px;white-space:pre-wrap" }, a.notes));
+  const errs = a.validation?.errors || [];
+  const warns = [...new Set([...(a.validation?.warnings || []), ...(r.warnings || [])])];
+  if (errs.length || warns.length) {
+    box.append(el("b", {}, "Validation"));
+    const ul = el("ul", { style: "margin:4px 0 10px;padding-left:18px" });
+    for (const e of errs) ul.append(el("li", { style: "color:#ff9a9a" }, e));
+    for (const w of warns) ul.append(el("li", { style: "color:#ffb38a" }, w));
+    box.append(ul);
+  }
+  if (a.sections?.length) {
+    box.append(el("b", {}, "Sections"));
+    const t = el("table", { style: "margin-top:4px" });
+    const tb = el("tbody");
+    for (const sc of a.sections) {
+      const tr = el("tr", {}, el("td", {}, sc.name), el("td", { class: "num" }, `${sc.start_bar + 1}-${sc.start_bar + sc.bars}`),
+        el("td", { class: "num" }, sc.energy != null ? `E ${sc.energy}` : ""));
+      tr.addEventListener("click", () => { setSel(sc.start_bar * cur.barSec, (sc.start_bar + sc.bars) * cur.barSec, true); seek(sc.start_bar * cur.barSec); if (!playing) play(); });
+      tb.append(tr);
+    }
+    t.append(tb);
+    box.append(t);
+  }
+  box.append(el("p", { class: "help", style: "margin-top:14px" },
+    "Click a clip (timeline or table) to loop it in the mix. ", el("kbd", {}, "Space"), " play  ", el("kbd", {}, "L"), " loop  ",
+    el("kbd", {}, "Esc"), " clear  ", el("kbd", {}, "C"), " click  ", el("kbd", {}, "\u2190 \u2192"), " bar. ",
+    "Edit arrangement.json and run ", el("code", {}, "mixlab render"), " to hear changes, then press \u21bb."));
+}
+function clipBox(c) {
+  const src = cur.sources[cur.srcIdx.get(c.source)];
+  const rate = c.src_bars_per_bar || 1, span = Math.round(c.bars * rate);
+  const box = el("div", { class: "clipbox" },
+    el("div", {}, el("span", { class: "srcpill", style: `background:${srcColor(c.source)}` }, c.source), " ",
+      el("b", {}, `${c.stem}`), `  ${c.id}`),
+    el("div", { class: "why" }, c.why || "(no reason given)"));
+  const dl = el("dl");
+  const row = (k, v) => { if (v != null && v !== "") dl.append(el("dt", {}, k), el("dd", {}, v)); };
+  row("Source", src ? `${src.artist ? src.artist + " - " : ""}${src.title}` : `unknown (${c.source})`);
+  row("In the mix", `bars ${c.start_bar + 1}-${c.start_bar + c.bars} (${c.bars})`);
+  row("From source", `bars ${c.src_bar + 1}-${c.src_bar + span}${rate !== 1 ? `, ${rate} source bars per bar` : ""}`);
+  if (c.gain_db) row("Gain", `${c.gain_db} dB`);
+  if (c.fade_in_beats || c.fade_out_beats) row("Fades", `in ${c.fade_in_beats || 0}, out ${c.fade_out_beats || 0} beats`);
+  if (c.hpf_hz || c.lpf_hz) row("Filter", [c.hpf_hz ? `hpf ${c.hpf_hz} Hz` : "", c.lpf_hz ? `lpf ${c.lpf_hz} Hz` : ""].filter(Boolean).join(", "));
+  if (c.invalid) row("Problem", c.invalid);
+  box.append(dl);
+  const stemRel = src?.stems?.[c.stem];
+  const warp = src?.warp || [];
+  const w0 = warp[c.src_bar], w1 = warp[Math.min(c.src_bar + span, warp.length - 1)];
+  if (stemRel && w0 && w1 && stemRel.startsWith("tracks/")) {
+    const btn = el("button", { title: "Play this stem's original bars from the source track, unstretched" }, "\u25b6 Source material");
+    btn.addEventListener("click", () => auditionSource(stemRel, w0.source_sec, w1.source_sec, btn));
+    box.append(btn);
+  }
+  return box;
+}
+async function auditionSource(stemRel, a, z, btn) {
+  if (audition) { stopAudition(); return; }
+  pause();
+  ensureCtx();
+  if (ctx.state === "suspended") ctx.resume();
+  const [, folder, ...rest] = stemRel.split("/");
+  const url = audioUrl(folder, rest.join("/"));
+  btn.textContent = "Loading...";
+  try {
+    if (!srcBuffers.has(url)) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(r.status);
+      srcBuffers.set(url, await ctx.decodeAudioData(await r.arrayBuffer()));
+    }
+  } catch (e) {
+    btn.textContent = "\u25b6 Source material";
+    status(`Could not load the source stem: ${e.message}`);
+    return;
+  }
+  const node = ctx.createBufferSource();
+  node.buffer = srcBuffers.get(url);
+  node.connect(master);
+  node.start(ctx.currentTime + 0.02, a, Math.max(0.05, z - a));
+  audition = { node, btn };
+  btn.textContent = "\u25a0 Stop source";
+  node.onended = () => { if (audition?.node === node) stopAudition(); };
+}
+function stopAudition() {
+  if (!audition) return;
+  try { audition.node.stop(); } catch (e) { /* already stopped */ }
+  audition.btn.textContent = "\u25b6 Source material";
+  audition = null;
+}
+
 /* ---------------- wiring ---------------- */
 $("q").addEventListener("input", renderList);
 $("sort").addEventListener("change", renderList);
-$("reload").addEventListener("click", loadList);
+$("reload").addEventListener("click", () => (mode === "mixes" ? loadMixes() : loadList()));
+$("modetracks").addEventListener("click", () => setMode("tracks"));
+$("modemixes").addEventListener("click", () => setMode("mixes"));
+for (const id of ["csrc", "cstem"]) $(id).addEventListener("change", renderClips);
 $("play").addEventListener("click", () => (playing ? pause() : play()));
 $("stop").addEventListener("click", () => { stop(true); followView(true); });
 $("loop").addEventListener("click", () => setLoop(!loopOn));
@@ -998,10 +1483,15 @@ document.addEventListener("keydown", (e) => {
   }
 });
 function route() {
+  const mm = /^#\/mix\/(.+)$/.exec(location.hash);
+  if (mm) { setMode("mixes"); return openMix(decodeURIComponent(mm[1])); }
   const m = /^#\/(.+)$/.exec(location.hash);
-  if (m) openTrack(decodeURIComponent(m[1]));
+  if (m) { setMode("tracks"); openTrack(decodeURIComponent(m[1])); }
 }
-loadList().then(route).catch((e) => status(`Could not list tracks: ${e.message}`));
+Promise.all([
+  loadList().catch((e) => status(`Could not list tracks: ${e.message}`)),
+  loadMixes().catch((e) => status(`Could not list mixes: ${e.message}`)),
+]).then(route);
 requestAnimationFrame(frame);
 </script>
 </body>

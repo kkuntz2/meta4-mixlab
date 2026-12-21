@@ -19,6 +19,22 @@ from mixlab.pipeline.process import Options, analyse_track
 
 OFFLINE = Options(separator="hpss", beats="librosa", lyrics=False)
 FOLDER = "0001 Test Artist - Test Song"
+MIX = "0001 Test Song x Test Song"
+MIX_DOC = {
+    "schema": "mixlab.arrangement/1",
+    "title": "Heavy test",
+    "prompt": "make it heavy",
+    "skill": "conscious-bass",
+    "arranger": "rules",
+    "transport": {"bpm": 120, "beats_per_bar": 4},
+    "sources": [{"ref": "A", "track_id": 1, "title": "Test Song", "stems": {}, "warp": []}],
+    "sections": [{"name": "intro", "start_bar": 0, "bars": 4}],
+    "clips": [
+        {"id": "c001", "source": "A", "stem": "drums", "src_bar": 0, "bars": 4, "start_bar": 0},
+        {"id": "c002", "source": "A", "stem": "vocals", "src_bar": 4, "bars": 2, "start_bar": 6},
+    ],
+    "validation": {"errors": [], "warnings": []},
+}
 
 
 @pytest.fixture(scope="module")
@@ -37,6 +53,13 @@ def root(tmp_path_factory) -> Path:
     bare = root / layout.TRACKS / "0002 Only A Title"
     bare.mkdir()
     shutil.copy(folder / "work.flac", bare / "source.flac")
+    mix = root / server.MIXES / "0001 Test Song x Test Song"
+    mix.mkdir(parents=True)
+    layout.write_json(mix / "arrangement.json", MIX_DOC)
+    layout.write_json(mix / "report.json", {"run_id": 1, "warnings": ["w1"]})
+    (mix / "prompt.md").write_text("make it heavy", encoding="utf-8")
+    sf.write(mix / "mix.wav", synth.song(bpm=120, bars=4).T, synth.SR)
+    (root / server.MIXES / "0002 Dry Run").mkdir()
     (root / "secret.flac").write_bytes(b"not for you")
     (folder / "notes.txt").write_text("not audio")
     return root
@@ -97,7 +120,7 @@ def test_resolve_audio_refuses_escapes(root, folder, path) -> None:
 
 def test_http_api_and_page(base_url) -> None:
     page = _get(base_url + "/").read().decode()
-    assert "source explorer" in page
+    assert "mixlab explorer" in page
     tracks = json.loads(_get(base_url + "/api/tracks").read())
     assert {t["folder"] for t in tracks} == {FOLDER, "0002 Only A Title"}
     quoted = urllib.request.quote(FOLDER)
@@ -121,4 +144,39 @@ def test_http_refuses_traversal(base_url) -> None:
     for url in ("/audio/%2E%2E/secret.flac", f"/audio/{FOLDER}/..%2F..%2Fsecret.flac"):
         with pytest.raises(urllib.error.HTTPError) as e:
             _get(base_url + urllib.request.quote(url, safe="/%"))
+        assert e.value.code == 404
+
+
+def test_mix_summaries_and_detail_come_from_the_mix_folder(root) -> None:
+    rows = {r["folder"]: r for r in server.mix_summaries(root)}
+    m = rows[MIX]
+    assert m == m | {
+        "run_id": 1,
+        "title": "Heavy test",
+        "bpm": 120,
+        "n_clips": 2,
+        "n_bars": 8,
+        "has_audio": True,
+        "n_warnings": 1,
+    }
+    dry = rows["0002 Dry Run"]
+    assert dry["has_arrangement"] is False and dry["has_audio"] is False
+    d = server.mix_detail(root, MIX)
+    assert d["arrangement"]["clips"][0]["id"] == "c001"
+    assert d["prompt"] == "make it heavy" and d["system_prompt"] is None
+    assert d["audio"]["mix"] == "mix.wav"
+    assert server.mix_detail(root, "..") is None
+
+
+def test_http_mix_routes(base_url, root) -> None:
+    mixes = json.loads(_get(base_url + "/api/mixes").read())
+    assert {m["folder"] for m in mixes} == {MIX, "0002 Dry Run"}
+    quoted = urllib.request.quote(MIX)
+    detail = json.loads(_get(f"{base_url}/api/mixes/{quoted}").read())
+    assert detail["summary"]["n_clips"] == 2
+    r = _get(f"{base_url}/mixaudio/{quoted}/mix.wav", {"Range": "bytes=0-3"})
+    assert r.status == 206 and r.read() == b"RIFF"
+    for url in (f"/mixaudio/{quoted}/arrangement.json", "/mixaudio/%2E%2E/secret.flac"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            _get(base_url + url)
         assert e.value.code == 404
