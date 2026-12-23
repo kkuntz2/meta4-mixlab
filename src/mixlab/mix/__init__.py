@@ -21,10 +21,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from .. import layout
-from . import arrange, render
+from . import arrange, render, select
 from .context import Source, load_sources, pair_scores
 
 MIXES = "mixes"
+SKILLS = "skills"  # written by `mixlab learn`
 SCHEMA = "mixlab.arrangement/1"
 
 
@@ -86,7 +87,11 @@ def build_document(plan: arrange.Plan, req: MixRequest, sources: list[Source], r
         "sections": data.get("sections") or [],
         "clips": clips,
         "notes": data.get("notes", ""),
-        "validation": {"errors": plan.errors, "warnings": plan.warnings},
+        "validation": {
+            "errors": plan.errors,
+            "warnings": plan.warnings,
+            "style": plan.style_notes,
+        },
     }
 
 
@@ -108,13 +113,20 @@ def _master_settings(rules: dict, req: MixRequest) -> dict:
 def run(conn: psycopg.Connection, root: Path, req: MixRequest) -> MixResult:
     if not req.prompt or not req.prompt.strip():
         raise ValueError("a prompt is required")
-    if not req.track_ids:
-        raise ValueError("give at least one processed track id")
     t_start = time.perf_counter()
+    skill_text, rules = None, {}
+    if req.skill:
+        skill_text, rules = arrange.load_skill(req.skill, root / SKILLS)
+    picked = None
+    if not req.track_ids:
+        use_claude = req.arranger == "claude" and not req.dry_run
+        style = req.system_override or skill_text
+        req.track_ids, picked = select.choose(conn, req.prompt, style, use_claude, req.model)
     sources = load_sources(conn, root, req.track_ids)
-    skill_text, rules = arrange.load_skill(req.skill) if req.skill else (None, {})
     system = arrange.system_prompt(skill_text, req.system_override)
-    user = arrange.user_prompt(req.prompt, sources, pair_scores(conn, req.track_ids), req.bars)
+    user = arrange.user_prompt(
+        req.prompt, sources, pair_scores(conn, req.track_ids), req.bars, recent_feedback(conn)
+    )
 
     run_id = conn.execute(
         """
@@ -178,6 +190,9 @@ def run(conn: psycopg.Connection, root: Path, req: MixRequest) -> MixResult:
             "attempts": plan.attempts,
             "errors": plan.errors,
             "warnings": plan.warnings,
+            "style_notes": plan.style_notes,
+            "track_ids": req.track_ids,
+            "picked_because": picked,
             "render": stats,
             "timings": {
                 "arrange_sec": round(arrange_sec, 1),
@@ -208,6 +223,48 @@ def run(conn: psycopg.Connection, root: Path, req: MixRequest) -> MixResult:
         )
         conn.commit()
         raise
+
+
+def rate(
+    conn: psycopg.Connection, run_id: int, score: int, section: str | None, notes: str | None
+) -> int:
+    """Store the owner's rating. Returns how many ratings this mix has."""
+    row = conn.execute(
+        "SELECT id, doc FROM arrangements WHERE run_id = %s ORDER BY is_selected DESC, id DESC",
+        (run_id,),
+    ).fetchone()
+    if not row:
+        raise LookupError(f"mix {run_id} not found, or it never finished")
+    names = [s["name"] for s in row[1].get("sections") or []]
+    if section and section not in names:
+        raise LookupError(f"mix {run_id} has no section {section!r}; it has {names}")
+    conn.execute(
+        "INSERT INTO ratings (arrangement_id, section_id, score, notes) VALUES (%s, %s, %s, %s)",
+        (row[0], section, score, notes),
+    )
+    n = conn.execute(
+        "SELECT count(*) FROM ratings WHERE arrangement_id = %s", (row[0],)
+    ).fetchone()[0]
+    conn.commit()
+    return n
+
+
+def recent_feedback(conn: psycopg.Connection, limit: int = 12) -> list[str]:
+    """Ratings of earlier mixes as sentences for the arranger."""
+    rows = conn.execute(
+        """
+        SELECT a.doc ->> 'title', r.section_id, r.score, r.notes, a.doc ->> 'prompt'
+        FROM ratings r JOIN arrangements a ON a.id = r.arrangement_id
+        ORDER BY r.created_at DESC, r.id DESC LIMIT %s
+        """,
+        (limit,),
+    ).fetchall()
+    out = []
+    for title, section, score, notes, prompt in rows:
+        where = f"section {section!r} of " if section else ""
+        line = f"{score}/5 for {where}{title!r} (asked for: {(prompt or '')[:160]!r})"
+        out.append(f"{line}: {notes}" if notes else line)
+    return out
 
 
 def rerender(conn: psycopg.Connection, root: Path, arrangement_path: Path) -> dict:

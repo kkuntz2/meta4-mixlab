@@ -14,8 +14,8 @@ pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
 
 def test_schema_is_idempotent_and_usable() -> None:
     schema = REPO_ROOT / "db" / "schema.sql"
-    assert db.apply_schema(URL, schema) == 2
-    assert db.apply_schema(URL, schema) == 2
+    assert db.apply_schema(URL, schema) == 3
+    assert db.apply_schema(URL, schema) == 3
     with psycopg.connect(URL, autocommit=True) as conn:
         track_id = conn.execute(
             "INSERT INTO tracks (content_hash, file_path, original_name, kind, tags) "

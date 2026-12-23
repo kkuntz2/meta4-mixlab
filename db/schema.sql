@@ -166,6 +166,10 @@ CREATE TABLE IF NOT EXISTS golden_mixes (
     added_at      timestamptz NOT NULL DEFAULT now()
 );
 
+-- v3: measurements from `mixlab study` (features, drops, transitions, marked moments).
+ALTER TABLE golden_mixes ADD COLUMN IF NOT EXISTS study jsonb;
+CREATE UNIQUE INDEX IF NOT EXISTS golden_mixes_track_idx ON golden_mixes (track_id);
+
 -- Job queue (Postgres-backed; no Redis/Valkey needed on Windows) --------------
 
 CREATE TABLE IF NOT EXISTS jobs (
@@ -184,3 +188,4 @@ CREATE INDEX IF NOT EXISTS jobs_pick_idx ON jobs (status, run_after) WHERE statu
 
 INSERT INTO schema_version (version) VALUES (1) ON CONFLICT DO NOTHING;
 INSERT INTO schema_version (version) VALUES (2) ON CONFLICT DO NOTHING;
+INSERT INTO schema_version (version) VALUES (3) ON CONFLICT DO NOTHING;

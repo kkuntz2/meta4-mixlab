@@ -23,6 +23,7 @@ from pathlib import Path
 import yaml
 
 from ..config import REPO_ROOT
+from ..learn.critique import critique
 from .context import Source, describe
 
 log = logging.getLogger(__name__)
@@ -134,18 +135,24 @@ class Plan:
     warnings: list[str] = field(default_factory=list)
     attempts: int = 1
     raw: list[str] = field(default_factory=list)
+    style_notes: list[str] = field(default_factory=list)  # differences from the learned style
 
 
 # --- prompts ------------------------------------------------------------------------
 
 
-def load_skill(name_or_path: str) -> tuple[str, dict]:
-    """Return (text for the system prompt, parsed rules) for a skill folder or SKILL.md path."""
+def load_skill(name_or_path: str, learned_dir: Path | None = None) -> tuple[str, dict]:
+    """Return (text for the system prompt, parsed rules) for a skill folder or SKILL.md path.
+
+    Skills written by `mixlab learn` live in ``learned_dir`` and win over built-in ones.
+    """
     p = Path(name_or_path)
-    folder = p if p.is_dir() else p.parent if p.suffix else SKILLS_DIR / name_or_path
+    homes = [d for d in (learned_dir, SKILLS_DIR) if d and d.is_dir()]
+    named = next((d / name_or_path for d in homes if (d / name_or_path).is_dir()), None)
+    folder = p if p.is_dir() else p.parent if p.suffix else named or SKILLS_DIR / name_or_path
     skill_md = folder / "SKILL.md" if folder.is_dir() else p
     if not skill_md.exists():
-        known = sorted(d.name for d in SKILLS_DIR.iterdir() if d.is_dir())
+        known = sorted({d.name for home in homes for d in home.iterdir() if d.is_dir()})
         raise FileNotFoundError(f"skill {name_or_path!r} not found; known skills: {known}")
     text = skill_md.read_text(encoding="utf-8")
     rules: dict = {}
@@ -167,12 +174,21 @@ def system_prompt(skill_text: str | None, override: str | None) -> str:
     return "\n\n".join(parts)
 
 
-def user_prompt(prompt: str, sources: list[Source], pairs: list[dict], bars: int | None) -> str:
+def user_prompt(
+    prompt: str,
+    sources: list[Source],
+    pairs: list[dict],
+    bars: int | None,
+    feedback: list[str] | None = None,
+) -> str:
     payload = {"sources": [describe(s) for s in sources], "pair_scores": pairs}
     length = f"\nTarget length: about {bars} output bars.\n" if bars else ""
-    return f"Request from the owner:\n{prompt.strip()}\n{length}\nSources (JSON):\n" + json.dumps(
-        payload, ensure_ascii=False, indent=1
-    )
+    past = ""
+    if feedback:
+        past = "\nThe owner's ratings of earlier mixes, newest first. Learn from them:\n- "
+        past += "\n- ".join(feedback) + "\n"
+    head = f"Request from the owner:\n{prompt.strip()}\n{length}{past}\nSources (JSON):\n"
+    return head + json.dumps(payload, ensure_ascii=False, indent=1)
 
 
 # --- validation ---------------------------------------------------------------------
@@ -293,7 +309,9 @@ def find_claude() -> str:
     return exe
 
 
-def _call_claude(system: str, user: str, model: str | None, timeout: int) -> tuple[dict, str]:
+def call_claude(
+    system: str, user: str, model: str | None, timeout: int, schema: dict | None = None
+) -> tuple[dict, str]:
     exe = find_claude()
     with tempfile.TemporaryDirectory() as tmp:
         sys_file = Path(tmp) / "system.md"
@@ -309,7 +327,7 @@ def _call_claude(system: str, user: str, model: str | None, timeout: int) -> tup
             "--system-prompt-file",
             str(sys_file),
             "--json-schema",
-            json.dumps(PLAN_SCHEMA, separators=(",", ":")),
+            json.dumps(schema or PLAN_SCHEMA, separators=(",", ":")),
         ]
         if model:
             cmd += ["--model", model]
@@ -357,7 +375,7 @@ def arrange_claude(
     model: str | None = None,
     timeout: int = 900,
 ) -> Plan:
-    data, raw = _call_claude(system, user, model, timeout)
+    data, raw = call_claude(system, user, model, timeout)
     errors, warnings = validate(data, sources, rules)
     plan = Plan(data, "claude-code-headless", system, user, errors, warnings, 1, [raw])
     while plan.errors and plan.attempts <= MAX_REPAIRS:
@@ -369,12 +387,43 @@ def arrange_claude(
             + "\n\nIt failed validation. Fix these errors and return the full corrected JSON:\n- "
             + "\n- ".join(plan.errors)
         )
-        data, raw = _call_claude(system, repair, model, timeout)
+        data, raw = call_claude(system, repair, model, timeout)
         plan.data = data
         plan.errors, plan.warnings = validate(data, sources, rules)
         plan.attempts += 1
         plan.raw.append(raw)
+    learned = (rules or {}).get("learned")
+    if not plan.errors:
+        plan.style_notes = critique(plan.data, learned)
+    if plan.style_notes:
+        _revise_style(plan, sources, rules, model, timeout)
     return plan
+
+
+def _revise_style(
+    plan: Plan, sources: list[Source], rules: dict, model: str | None, timeout: int
+) -> None:
+    """One more pass with the style notes. Keeps the first plan if the new one is no better."""
+    log.warning("arrangement differs from the learned style; asking for one revision")
+    request = (
+        plan.user_prompt
+        + "\n\nYour previous arrangement:\n"
+        + json.dumps(plan.data, ensure_ascii=False)
+        + "\n\nIt is valid, but differs from how the studied mixes are built. Improve it and "
+        "return the full JSON. Leave a point alone only if the request calls for it:\n- "
+        + "\n- ".join(plan.style_notes)
+    )
+    plan.attempts += 1
+    try:
+        data, raw = call_claude(plan.system_prompt, request, model, timeout)
+    except (ArrangerError, json.JSONDecodeError, subprocess.TimeoutExpired) as e:
+        plan.warnings.append(f"style revision failed, kept the first version: {e}")
+        return
+    plan.raw.append(raw)
+    errors, warnings = validate(data, sources, rules)
+    notes = [] if errors else critique(data, rules.get("learned"))
+    if not errors and len(notes) < len(plan.style_notes):
+        plan.data, plan.warnings, plan.style_notes = data, warnings, notes
 
 
 DEFAULT_SECTIONS = [
@@ -450,4 +499,5 @@ def arrange_rules(sources: list[Source], prompt: str, rules: dict | None) -> Pla
             "sections": sections, "clips": clips,
             "notes": "Deterministic test layout (no AI). Prompt not interpreted: " + prompt}  # fmt: skip
     errors, warnings = validate(data, sources, rules)
-    return Plan(data, "rules", "", prompt, errors, warnings)
+    notes = [] if errors else critique(data, (rules or {}).get("learned"))
+    return Plan(data, "rules", "", prompt, errors, warnings, style_notes=notes)
