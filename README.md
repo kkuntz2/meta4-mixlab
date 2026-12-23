@@ -122,6 +122,45 @@ It reads the track folders directly (no database needed), serves only on 127.0.0
 uses `--root` / `MIXLAB_ROOT` like every other command. `--port` and `--no-browser` are
 available. Use Chrome or Edge: they decode the FLAC stems.
 
+## Teaching it from DJ mixes
+
+Give it long mixes you love. It measures how they are built and writes a style skill, so
+`mixlab mix` can arrange something new without you placing tracks on a timeline.
+
+```powershell
+# 1. measure one or more mixes (any length)
+uv run mixlab study "D:\music\mixes\favourite set.mp3"
+
+# 2. better: process the songs you own from that mix first, then look for them in it
+uv run mixlab add "D:\music\songs from that set"
+uv run mixlab study 12 --songs all
+
+# 3. say what you feel; times are from the mix
+uv run mixlab study 12 --love "14:20 vocal alone, then the sub lands" --hate "31:05 too busy"
+
+# 4. turn every studied mix into a skill, on top of a built-in one if you like
+uv run mixlab learn my-automix --base conscious-bass --notes "vocal message first, heavy sub"
+
+# 5. generate: no track ids needed, it picks from the library
+uv run mixlab mix --skill my-automix --prompt "dark and patient, one huge drop"
+
+# 6. rate it; later mixes see your ratings
+uv run mixlab rate 7 2 --notes "drop came too early, two vocals fought"
+```
+
+From the mix alone it measures tempo, energy, where the low end drops out and returns, silence
+before drops and how often something changes. With the original songs it also recovers which
+stem of which song plays in every bar: overlaps, bass hand-overs, vocal lengths and stacks.
+Songs that only match on drums are listed but not counted, because drum patterns are generic.
+
+Results are in `study.json` in the mix's track folder, and the skill is in
+`<root>\skills\my-automix\` (`SKILL.md` and `rules.yaml`, both readable and editable; running
+`learn` again replaces them). After Claude writes an arrangement, it is compared with the
+measured ranges and gets one chance to revise. Anything still different prints as `STYLE`.
+
+It does not hear the music. Vocals can only be located when the original song is in the
+library, and effects such as echo or risers are not detected.
+
 ## Making a mix
 
 Mixing is separate from processing and only reads tracks that are already processed.
@@ -163,6 +202,7 @@ skills/conscious-bass/      first style skill: SKILL.md + rules.yaml
 src/mixlab/                 Python package (CLI: `mixlab`)
 src/mixlab/pipeline/        audio I/O, separation, analysis, loops, pair scores
 src/mixlab/explorer/        `mixlab explore`: local server, stem player and mix arrangement view
+src/mixlab/learn/           study DJ mixes, align them to songs, write and check style skills
 src/mixlab/mix/             arranger (claude -p / rules), validation, renderer
 tests/
 ```

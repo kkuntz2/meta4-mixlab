@@ -4,8 +4,11 @@ Setup:    mixlab doctor | mixlab db init | mixlab db migrate
 Library:  mixlab add FILES... | mixlab process [IDS...] | mixlab tracks | mixlab show ID
 Timing:   mixlab bench FILE
 Explore:  mixlab explore   (local web page to browse tracks and play their stems)
-Mixing:   mixlab mix IDS... --skill NAME | --system-file FILE  --prompt TEXT
+Learning: mixlab study MIXES... [--songs IDS|all] [--love "12:30 why"]   measure DJ mixes
+          mixlab learn NAME [--base SKILL]                              turn them into a skill
+Mixing:   mixlab mix [IDS...] --skill NAME | --system-file FILE  --prompt TEXT
           mixlab render <mix folder or arrangement.json>
+          mixlab rate MIX 1-5 [--section NAME] [--notes TEXT]
 
 Processed tracks live under the processing root (MIXLAB_ROOT, default C:\\mixlabdb on
 Windows), one folder per track: <root>\\tracks\\0001 Artist - Title. ``--root`` overrides it.
@@ -272,6 +275,8 @@ def cmd_mix(args: argparse.Namespace, settings: Settings) -> int:
         print(f"Dry run {res.run_id}: prompts written to {res.folder}")
         return 0
     r = res.report["render"]
+    if res.report["picked_because"] is not None:
+        print(f"Picked tracks {res.report['track_ids']}: {res.report['picked_because']}")
     print(
         f"Mix {res.run_id}: {r['bars']} bars, {r['seconds']:.0f}s, {r['clips']} clips, "
         f"{r['output_lufs']} LUFS  ({res.report['timings']['total_sec']}s)"
@@ -281,6 +286,9 @@ def cmd_mix(args: argparse.Namespace, settings: Settings) -> int:
         print(f"  ERROR {e}")
     for w in res.warnings:
         print(f"  WARN {w}")
+    for n in res.report["style_notes"]:
+        print(f"  STYLE {n}")
+    print(f'  Rate it: mixlab rate {res.run_id} 1-5 --notes "what worked, what didn\'t"')
     print("  Edit arrangement.json and run `mixlab render` on the folder to re-render.")
     return 0
 
@@ -302,6 +310,112 @@ def cmd_render(args: argparse.Namespace, settings: Settings) -> int:
     )
     for w in stats["warnings"]:
         print(f"  WARN {w}")
+    return 0
+
+
+def _print_study(s) -> None:
+    from .learn.distil import describe, profile
+
+    d = s.data
+    print(f"  mix {s.track_id}: {d['minutes']:g} min, {d['bars']} bars, {len(d['drops'])} drops")
+    for line in describe(profile([d])):
+        print(f"    {line}")
+    if a := d.get("aligned"):
+        names = ", ".join(f"{x['title']} ({x['bars_found']} bars)" for x in a["sources"])
+        print(
+            f"    Songs found: {names or 'none'}. They explain {a['bars_explained']:.0%} of the mix."
+        )
+        if a["not_found"]:
+            print(f"    Not found in this mix: {', '.join(x['title'] for x in a['not_found'])}")
+        if a["uncertain"]:
+            print(
+                f"    Only a drum match, not counted: {', '.join(x['title'] for x in a['uncertain'])}"
+            )
+    print("    Moments to check by ear (mark them with --love or --hate):")
+    for e in d["examples"]:
+        print(f"      {e['time']:>8}  {e['feeling']:<8} {e['note']}")
+    print(f"    {s.folder / 'study.json'}")
+
+
+def cmd_study(args: argparse.Namespace, settings: Settings) -> int:
+    from . import library
+    from .learn import service
+    from .learn.study import parse_mark
+
+    try:
+        marks = [parse_mark(t, "love") for t in args.love]
+        marks += [parse_mark(t, "hate") for t in args.hate]
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    # An existing file wins over an id, so a mix named "12" still works by path.
+    ids = [int(m) for m in args.mixes if m.isdigit() and not Path(m).exists()]
+    files = _expand([m for m in args.mixes if not (m.isdigit() and not Path(m).exists())])
+    if not ids and not files:
+        return 1
+    if marks and len(ids) + len(files) != 1:
+        print("Use --love and --hate with one mix at a time.", file=sys.stderr)
+        return 2
+    failed = 0
+    with _connect(settings) as conn:
+        if args.songs == ["all"]:
+            songs = service.processed_songs(conn)
+        elif all(s.isdigit() for s in args.songs):
+            songs = [int(s) for s in args.songs]
+        else:
+            print("--songs takes track ids or `all`.", file=sys.stderr)
+            return 2
+        for f in files:
+            added = library.add_file(conn, settings.root, f, "mix")
+            conn.commit()
+            ids.append(added.track_id)
+        for tid in dict.fromkeys(ids):
+            print(f"Studying mix {tid} ...", flush=True)
+            try:
+                _print_study(
+                    service.study_mix(
+                        conn, settings.root, tid, songs, marks, args.beats, args.force
+                    )
+                )
+            except Exception as e:  # noqa: BLE001 - report and continue with the batch
+                conn.rollback()
+                failed += 1
+                print(f"  mix {tid}: FAILED {type(e).__name__}: {e}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def cmd_learn(args: argparse.Namespace, settings: Settings) -> int:
+    from .learn import distil, service
+
+    notes = args.notes or ""
+    if args.notes_file:
+        notes = Path(args.notes_file).read_text(encoding="utf-8")
+    with _connect(settings) as conn:
+        try:
+            folder, learned, titles = service.learn_skill(
+                conn, settings.root, args.name, args.mixes, args.base, notes
+            )
+        except (LookupError, FileNotFoundError, ValueError) as e:
+            print(f"learn failed: {e}", file=sys.stderr)
+            return 1
+    print(f"Skill {args.name!r} from {len(titles)} mix(es): {', '.join(titles)}")
+    for line in distil.describe(learned):
+        print(f"  {line}")
+    print(f"  {folder}")
+    print(f'  Try it: mixlab mix --skill {args.name} --prompt "..."')
+    return 0
+
+
+def cmd_rate(args: argparse.Namespace, settings: Settings) -> int:
+    from . import mix
+
+    with _connect(settings) as conn:
+        try:
+            n = mix.rate(conn, args.mix, args.score, args.section, args.notes)
+        except LookupError as e:
+            print(e, file=sys.stderr)
+            return 1
+    print(f"Saved. Mix {args.mix} has {n} rating(s); the next mix will take them into account.")
     return 0
 
 
@@ -413,7 +527,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mix = sub.add_parser(
         "mix", help="arrange processed tracks with a skill and your prompt, render a WAV"
     )
-    p_mix.add_argument("ids", nargs="+", type=int, help="processed track ids (see `tracks`)")
+    p_mix.add_argument("ids", nargs="*", type=int,
+                       help="processed track ids (see `tracks`); leave out to have them picked")  # fmt: skip
     style = p_mix.add_mutually_exclusive_group()
     style.add_argument("--skill", help="skill name under skills/ (e.g. conscious-bass) or path")
     style.add_argument("--system", help="system prompt text that replaces the skill")
@@ -434,6 +549,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_render.add_argument("path")
 
+    p_rate = sub.add_parser("rate", help="rate a finished mix; later mixes learn from it")
+    p_rate.add_argument("mix", type=int, help="mix number, e.g. 1 for mixes/0001 ...")
+    p_rate.add_argument("score", type=int, choices=range(1, 6))
+    p_rate.add_argument("--section", help="rate one section by name instead of the whole mix")
+    p_rate.add_argument("--notes", help="what worked and what didn't")
+
+    p_study = sub.add_parser("study", help="measure how long DJ mixes are built")
+    p_study.add_argument("mixes", nargs="+", help="mix files, folders, or ids already added")
+    p_study.add_argument("--songs", nargs="+", default=[], metavar="ID",
+                         help="processed tracks to look for in the mix, or `all`")  # fmt: skip
+    p_study.add_argument("--love", action="append", default=[], metavar="'12:30 WHY'",
+                         help="a moment you love; repeat for more")  # fmt: skip
+    p_study.add_argument("--hate", action="append", default=[], metavar="'12:30 WHY'")
+    p_study.add_argument("--beats", choices=("beat_this", "librosa"), default="beat_this")
+    p_study.add_argument("--force", action="store_true", help="measure the audio again")
+
+    p_learn = sub.add_parser("learn", help="turn studied mixes into a skill for `mix --skill`")
+    p_learn.add_argument("name", help="skill name, e.g. my-automix")
+    p_learn.add_argument("--mixes", nargs="+", type=int, metavar="ID", help="default: all studied")
+    p_learn.add_argument("--base", help="built-in skill to build on, e.g. conscious-bass")
+    p_learn.add_argument("--notes", help="what you want that numbers can't show")
+    p_learn.add_argument("--notes-file")
+
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = load_settings()
@@ -447,6 +585,9 @@ def main(argv: list[str] | None = None) -> int:
         "bench": cmd_bench,
         "mix": cmd_mix,
         "render": cmd_render,
+        "rate": cmd_rate,
+        "study": cmd_study,
+        "learn": cmd_learn,
     }
     if args.cmd in handlers:
         try:

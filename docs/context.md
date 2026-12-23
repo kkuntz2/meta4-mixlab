@@ -29,6 +29,7 @@ editing later). The acceptance criterion is the audio.
 | 2026-12-20 | Build order: ingest/analysis CLI, then arranger + renderer for a first test mashup, then the API and one app with two separate UXs (processing/library workspace, and a read-only player for finished mixes). |
 | 2026-12-20 | Analysis pipeline p1: Demucs htdemucs stems (+ filter-derived `sub`, `drums_low`, `drums_high`), Beat This grid, CQT chroma + Krumhansl key, phrase-aligned novelty sections, Whisper lyrics, loops as offsets into stems. Offline fallbacks (HPSS, librosa beats) exist for tests only. |
 | 2026-12-20 | Processing root `C:\mixlabdb` (`MIXLAB_ROOT`): one readable folder per processed track (`tracks/0001 Artist - Title`) holding source, stems and analysis files, linked to Postgres by `tracks.folder` and `track.json`. Processing (analyse and break down) is its own step before arranging. |
+| 2026-12-23 | Kurtis wants a generative system, taught by longform DJ mixes, not hand-placed track stacks. `mixlab study` measures a mix (energy, drops, low-end gaps, rate of change) and, given the original songs, recovers which stem of which song plays in each bar. `mixlab learn` turns studies into a skill in `<root>/skills`; the arranger gets one revision pass against the measured ranges. Taste comes from marked moments and `mixlab rate`. |
 
 ## Hardware (Kurtis's machine)
 
